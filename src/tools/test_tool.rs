@@ -553,7 +553,7 @@ impl Tool for TestTool {
     async fn execute(&self, _ctx: Arc<dyn ToolContext>, args: Value) -> AdkResult<Value> {
         let operation = args["operation"]
             .as_str()
-            .ok_or_else(|| adk_rust::AdkError::Tool("Missing 'operation' field".to_string()))?;
+            .ok_or_else(|| adk_rust::AdkError::tool("Missing 'operation' field".to_string()))?;
 
         // Create span for tool call
         let span = tool_call_span("test", operation);
@@ -593,7 +593,7 @@ impl Tool for TestTool {
             }
             "run" => {
                 if language == Language::Unknown {
-                    return Err(adk_rust::AdkError::Tool(
+                    return Err(adk_rust::AdkError::tool(
                         "Could not detect project language. Please specify 'language' parameter."
                             .to_string(),
                     ));
@@ -607,7 +607,7 @@ impl Tool for TestTool {
                 let result = self
                     .run_tests(language, test_path)
                     .await
-                    .map_err(adk_rust::AdkError::Tool)?;
+                    .map_err(|e| adk_rust::AdkError::tool(e))?;
 
                 // Log test results event
                 log_test_results(result.results.passed, result.results.failed, result.results.skipped);
@@ -639,7 +639,7 @@ impl Tool for TestTool {
             )),
         };
 
-        result.map_err(|e: String| adk_rust::AdkError::Tool(e))
+        result.map_err(|e: String| adk_rust::AdkError::tool(e))
     }
 }
 

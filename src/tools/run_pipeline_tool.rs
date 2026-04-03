@@ -73,7 +73,7 @@ impl RunPipelineTool {
             config.project_path = self.project_path.to_string_lossy().to_string();
             
             let orchestrator = RalphOrchestrator::new(config)
-                .map_err(|e| AdkError::Tool(format!("Failed to create orchestrator: {}", e)))?;
+                .map_err(|e| AdkError::tool(format!("Failed to create orchestrator: {}", e)))?;
             
             *guard = Some(orchestrator);
         }
@@ -84,7 +84,7 @@ impl RunPipelineTool {
         config.project_path = self.project_path.to_string_lossy().to_string();
         
         RalphOrchestrator::new(config)
-            .map_err(|e| AdkError::Tool(format!("Failed to create orchestrator: {}", e)))
+            .map_err(|e| AdkError::tool(format!("Failed to create orchestrator: {}", e)))
     }
 }
 
@@ -126,7 +126,7 @@ impl Tool for RunPipelineTool {
         }
 
         let args: Args = serde_json::from_value(args)
-            .map_err(|e| AdkError::Tool(format!("Invalid arguments: {}", e)))?;
+            .map_err(|e| AdkError::tool(format!("Invalid arguments: {}", e)))?;
 
         tracing::info!(
             description = %args.description,
@@ -138,7 +138,7 @@ impl Tool for RunPipelineTool {
         let mut orchestrator = self.get_or_create_orchestrator().await?;
         
         let status = orchestrator.run(&args.description).await
-            .map_err(|e| AdkError::Tool(format!("Pipeline execution failed: {}", e)))?;
+            .map_err(|e| AdkError::tool(format!("Pipeline execution failed: {}", e)))?;
 
         // Collect information about created files
         let files_created = collect_created_files(&self.project_path);

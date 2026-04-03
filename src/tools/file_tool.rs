@@ -45,15 +45,15 @@ impl FileTool {
 
         // For existing files, verify within project
         let canonical = full_path.canonicalize().map_err(|e| {
-            adk_rust::AdkError::Tool(format!("Invalid path: {} - {}", rel_path, e))
+            adk_rust::AdkError::tool(format!("Invalid path: {} - {}", rel_path, e))
         })?;
 
         let project_canonical = self.project_path.canonicalize().map_err(|e| {
-            adk_rust::AdkError::Tool(format!("Invalid project path: {}", e))
+            adk_rust::AdkError::tool(format!("Invalid project path: {}", e))
         })?;
 
         if !canonical.starts_with(&project_canonical) {
-            return Err(adk_rust::AdkError::Tool(
+            return Err(adk_rust::AdkError::tool(
                 "Access denied: path outside project directory".to_string(),
             ));
         }
@@ -130,13 +130,13 @@ impl Tool for FileTool {
         }
 
         let args: Args = serde_json::from_value(args)
-            .map_err(|e| adk_rust::AdkError::Tool(format!("Invalid arguments: {}", e)))?;
+            .map_err(|e| adk_rust::AdkError::tool(format!("Invalid arguments: {}", e)))?;
 
         match args.operation.as_str() {
             "read" => {
                 let full_path = self.validate_path(&args.path)?;
                 let content = std::fs::read_to_string(&full_path).map_err(|e| {
-                    adk_rust::AdkError::Tool(format!("Failed to read file: {}", e))
+                    adk_rust::AdkError::tool(format!("Failed to read file: {}", e))
                 })?;
                 Ok(json!({
                     "success": true,
@@ -147,7 +147,7 @@ impl Tool for FileTool {
             }
             "write" => {
                 let content = args.content.ok_or_else(|| {
-                    adk_rust::AdkError::Tool("'content' is required for write operation".to_string())
+                    adk_rust::AdkError::tool("'content' is required for write operation".to_string())
                 })?;
 
                 let sanitized_path = self.sanitize_path(&args.path);
@@ -169,12 +169,12 @@ impl Tool for FileTool {
                         );
                     }
                     std::fs::create_dir_all(parent).map_err(|e| {
-                        adk_rust::AdkError::Tool(format!("Failed to create directories: {}", e))
+                        adk_rust::AdkError::tool(format!("Failed to create directories: {}", e))
                     })?;
                 }
 
                 std::fs::write(&full_path, &content).map_err(|e| {
-                    adk_rust::AdkError::Tool(format!("Failed to write file: {}", e))
+                    adk_rust::AdkError::tool(format!("Failed to write file: {}", e))
                 })?;
 
                 tracing::info!(
@@ -196,7 +196,7 @@ impl Tool for FileTool {
                 let full_path = self.project_path.join(&sanitized_path);
                 let entries: Vec<Value> = std::fs::read_dir(&full_path)
                     .map_err(|e| {
-                        adk_rust::AdkError::Tool(format!("Failed to read directory: {}", e))
+                        adk_rust::AdkError::tool(format!("Failed to read directory: {}", e))
                     })?
                     .filter_map(|entry| entry.ok())
                     .map(|entry| {
@@ -221,11 +221,11 @@ impl Tool for FileTool {
 
                 if full_path.is_dir() {
                     std::fs::remove_dir_all(&full_path).map_err(|e| {
-                        adk_rust::AdkError::Tool(format!("Failed to delete directory: {}", e))
+                        adk_rust::AdkError::tool(format!("Failed to delete directory: {}", e))
                     })?;
                 } else {
                     std::fs::remove_file(&full_path).map_err(|e| {
-                        adk_rust::AdkError::Tool(format!("Failed to delete file: {}", e))
+                        adk_rust::AdkError::tool(format!("Failed to delete file: {}", e))
                     })?;
                 }
 
@@ -235,7 +235,7 @@ impl Tool for FileTool {
                     "path": args.path
                 }))
             }
-            op => Err(adk_rust::AdkError::Tool(format!(
+            op => Err(adk_rust::AdkError::tool(format!(
                 "Unknown operation: {}. Use: read, write, list, delete",
                 op
             ))),
@@ -292,27 +292,27 @@ impl Tool for ReadFileTool {
         }
 
         let args: Args = serde_json::from_value(args)
-            .map_err(|e| adk_rust::AdkError::Tool(format!("Invalid arguments: {}", e)))?;
+            .map_err(|e| adk_rust::AdkError::tool(format!("Invalid arguments: {}", e)))?;
 
         let full_path = self.project_path.join(&args.path);
         
         // Security: ensure path is within project directory
         let canonical = full_path.canonicalize().map_err(|e| {
-            adk_rust::AdkError::Tool(format!("File not found: {} - {}", args.path, e))
+            adk_rust::AdkError::tool(format!("File not found: {} - {}", args.path, e))
         })?;
         
         let project_canonical = self.project_path.canonicalize().map_err(|e| {
-            adk_rust::AdkError::Tool(format!("Invalid project path: {}", e))
+            adk_rust::AdkError::tool(format!("Invalid project path: {}", e))
         })?;
         
         if !canonical.starts_with(&project_canonical) {
-            return Err(adk_rust::AdkError::Tool(
+            return Err(adk_rust::AdkError::tool(
                 "Access denied: path outside project directory".to_string()
             ));
         }
 
         let content = std::fs::read_to_string(&canonical).map_err(|e| {
-            adk_rust::AdkError::Tool(format!("Failed to read file: {}", e))
+            adk_rust::AdkError::tool(format!("Failed to read file: {}", e))
         })?;
 
         Ok(json!({
@@ -378,19 +378,19 @@ impl Tool for WriteFileTool {
         }
 
         let args: Args = serde_json::from_value(args)
-            .map_err(|e| adk_rust::AdkError::Tool(format!("Invalid arguments: {}", e)))?;
+            .map_err(|e| adk_rust::AdkError::tool(format!("Invalid arguments: {}", e)))?;
 
         let full_path = self.project_path.join(&args.path);
         
         // Create parent directories if needed
         if let Some(parent) = full_path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| {
-                adk_rust::AdkError::Tool(format!("Failed to create directories: {}", e))
+                adk_rust::AdkError::tool(format!("Failed to create directories: {}", e))
             })?;
         }
 
         std::fs::write(&full_path, &args.content).map_err(|e| {
-            adk_rust::AdkError::Tool(format!("Failed to write file: {}", e))
+            adk_rust::AdkError::tool(format!("Failed to write file: {}", e))
         })?;
 
         Ok(json!({
@@ -454,7 +454,7 @@ impl Tool for ListFilesTool {
         let full_path = self.project_path.join(&rel_path);
 
         let entries: Vec<Value> = std::fs::read_dir(&full_path)
-            .map_err(|e| adk_rust::AdkError::Tool(format!("Failed to read directory: {}", e)))?
+            .map_err(|e| adk_rust::AdkError::tool(format!("Failed to read directory: {}", e)))?
             .filter_map(|entry| entry.ok())
             .map(|entry| {
                 let name = entry.file_name().to_string_lossy().to_string();

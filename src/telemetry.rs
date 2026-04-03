@@ -74,32 +74,32 @@ impl RalphOtelMetrics {
         let iterations_counter = meter
             .u64_counter("ralph_iterations_total")
             .with_description("Total number of Ralph loop iterations")
-            .init();
+            .build();
 
         let tasks_completed_counter = meter
             .u64_counter("ralph_tasks_completed")
             .with_description("Total number of tasks completed successfully")
-            .init();
+            .build();
 
         let tasks_failed_counter = meter
             .u64_counter("ralph_tasks_failed")
             .with_description("Total number of tasks that failed")
-            .init();
+            .build();
 
         let llm_latency_histogram = meter
             .f64_histogram("ralph_llm_latency_seconds")
             .with_description("LLM response latency in seconds")
-            .init();
+            .build();
 
         let tool_duration_histogram = meter
             .f64_histogram("ralph_tool_duration_seconds")
             .with_description("Tool execution duration in seconds")
-            .init();
+            .build();
 
         let tokens_gauge = meter
             .i64_up_down_counter("ralph_tokens_used")
             .with_description("Tokens used in LLM requests")
-            .init();
+            .build();
 
         Self {
             iterations_counter,

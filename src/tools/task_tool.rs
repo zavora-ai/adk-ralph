@@ -360,7 +360,7 @@ impl Tool for TaskTool {
     async fn execute(&self, _ctx: Arc<dyn ToolContext>, args: Value) -> AdkResult<Value> {
         let operation = args["operation"]
             .as_str()
-            .ok_or_else(|| adk_rust::AdkError::Tool("Missing 'operation' field".to_string()))?;
+            .ok_or_else(|| adk_rust::AdkError::tool("Missing 'operation' field".to_string()))?;
 
         // Create span for tool call
         let span = tool_call_span("tasks", operation);
@@ -372,31 +372,31 @@ impl Tool for TaskTool {
         info!(operation = %operation, "Executing task tool");
 
         match operation {
-            "list" => self.list().await.map_err(adk_rust::AdkError::Tool),
-            "get_next" => self.get_next().await.map_err(adk_rust::AdkError::Tool),
+            "list" => self.list().await.map_err(|e| adk_rust::AdkError::tool(e)),
+            "get_next" => self.get_next().await.map_err(|e| adk_rust::AdkError::tool(e)),
             "get" => {
                 let task_id = args["task_id"]
                     .as_str()
-                    .ok_or_else(|| adk_rust::AdkError::Tool("Missing 'task_id' for get operation".to_string()))?;
-                self.get_task(task_id).await.map_err(adk_rust::AdkError::Tool)
+                    .ok_or_else(|| adk_rust::AdkError::tool("Missing 'task_id' for get operation".to_string()))?;
+                self.get_task(task_id).await.map_err(|e| adk_rust::AdkError::tool(e))
             }
             "update_status" => {
                 let task_id = args["task_id"]
                     .as_str()
-                    .ok_or_else(|| adk_rust::AdkError::Tool("Missing 'task_id' for update_status".to_string()))?;
+                    .ok_or_else(|| adk_rust::AdkError::tool("Missing 'task_id' for update_status".to_string()))?;
                 let status = args["status"]
                     .as_str()
-                    .ok_or_else(|| adk_rust::AdkError::Tool("Missing 'status' for update_status".to_string()))?;
-                self.update_status(task_id, status).await.map_err(adk_rust::AdkError::Tool)
+                    .ok_or_else(|| adk_rust::AdkError::tool("Missing 'status' for update_status".to_string()))?;
+                self.update_status(task_id, status).await.map_err(|e| adk_rust::AdkError::tool(e))
             }
             "complete" => {
                 let task_id = args["task_id"]
                     .as_str()
-                    .ok_or_else(|| adk_rust::AdkError::Tool("Missing 'task_id' for complete".to_string()))?;
+                    .ok_or_else(|| adk_rust::AdkError::tool("Missing 'task_id' for complete".to_string()))?;
                 let commit_hash = args["commit_hash"].as_str().map(|s| s.to_string());
-                self.complete(task_id, commit_hash).await.map_err(adk_rust::AdkError::Tool)
+                self.complete(task_id, commit_hash).await.map_err(|e| adk_rust::AdkError::tool(e))
             }
-            _ => Err(adk_rust::AdkError::Tool(format!(
+            _ => Err(adk_rust::AdkError::tool(format!(
                 "Unknown operation '{}'. Valid operations: list, get_next, update_status, complete, get",
                 operation
             ))),

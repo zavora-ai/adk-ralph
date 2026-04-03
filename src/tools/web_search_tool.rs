@@ -113,7 +113,7 @@ impl Tool for WebSearchTool {
         }
 
         let args: Args = serde_json::from_value(args)
-            .map_err(|e| AdkError::Tool(format!("Invalid arguments: {}", e)))?;
+            .map_err(|e| AdkError::tool(format!("Invalid arguments: {}", e)))?;
 
         tracing::info!(
             query = %args.query,

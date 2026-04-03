@@ -28,14 +28,16 @@
 //! - 7.4: WHEN starting each iteration, THE Ralph_Loop_Agent SHALL read `progress.json`
 
 use crate::models::{DesignDocument, ModelConfig, RalphConfig};
+use crate::model_factory::create_model_from_config;
 use crate::output::{process_event_part, RalphOutput};
 use crate::tools::{FileTool, GitTool, ProgressTool, TaskTool, TestTool};
 use crate::{RalphError, Result};
-use adk_rust::agent::{LlmAgentBuilder, LoopAgent};
+use adk_rust::agent::{LlmAgentBuilder, LlmEventSummarizer, LoopAgent};
 use adk_rust::{Agent, Llm, Tool};
 use adk_rust::tool::ExitLoopTool;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Instruction prompt for the Ralph Loop Agent.
 ///
@@ -129,6 +131,8 @@ IMPORTANT: Do NOT call `exit_loop` until ALL tasks are completed. Keep working o
 pub struct RalphLoopAgent {
     /// The underlying ADK LoopAgent (stored as Arc<dyn Agent>)
     agent: Arc<dyn Agent>,
+    /// Model for context compaction summarizer
+    summarizer_model: Option<Arc<dyn Llm>>,
     /// Model configuration (for reference)
     model_config: ModelConfig,
     /// Ralph configuration
@@ -334,17 +338,23 @@ impl RalphLoopAgentBuilder {
             inst
         });
 
-        // Build the inner LlmAgent with all tools
+        // Build the inner LlmAgent with all tools and 0.5.0 resilience features
         let mut llm_builder = LlmAgentBuilder::new("ralph-worker")
             .description("Implements tasks autonomously using available tools")
             .instruction(instruction)
-            .model(model)
+            .model(model.clone())
             .tool(progress_tool)
             .tool(task_tool)
             .tool(test_tool)
             .tool(file_tool)
             .tool(git_tool)
-            .tool(exit_loop_tool);
+            .tool(exit_loop_tool)
+            // 0.5.0: per-tool execution timeout (5 min for long-running tests/builds)
+            .tool_timeout(Duration::from_secs(300))
+            // 0.5.0: auto-retry transient tool failures (max 2 retries)
+            .default_retry_budget(adk_rust::RetryBudget::new(2, Duration::from_millis(500)))
+            // 0.5.0: disable a tool after 5 consecutive failures
+            .circuit_breaker_threshold(5);
 
         // Add any additional tools
         for tool in self.additional_tools {
@@ -363,6 +373,8 @@ impl RalphLoopAgentBuilder {
 
         Ok(RalphLoopAgent {
             agent: Arc::new(loop_agent),
+            // Keep a reference to the model for context compaction
+            summarizer_model: Some(model),
             model_config: self.model_config,
             config: self.config,
             project_path: self.project_path,
@@ -489,6 +501,17 @@ impl RalphLoopAgent {
                 message: format!("Failed to create session: {}", e),
             })?;
 
+        // 0.5.0: Context compaction — summarize older events to keep context bounded
+        let compaction_config = self.summarizer_model.as_ref().map(|model| {
+            use adk_rust::runner::EventsCompactionConfig;
+            let summarizer = LlmEventSummarizer::new(model.clone());
+            EventsCompactionConfig {
+                compaction_interval: 5,  // Compact every 5 invocations
+                overlap_size: 1,         // Keep 1 event overlap for continuity
+                summarizer: Arc::new(summarizer),
+            }
+        });
+
         // Create runner with the loop agent
         let runner = Runner::new(RunnerConfig {
             app_name: "ralph".to_string(),
@@ -497,27 +520,31 @@ impl RalphLoopAgent {
             artifact_service: None,
             memory_service: None,
             plugin_manager: None,
-            compaction_config: None,
+            compaction_config,
             run_config: None,
+            context_cache_config: None,
+            cache_capable: None,
+            request_context: None,
+            cancellation_token: None,
         })
         .map_err(|e| RalphError::Agent {
             agent: "ralph-loop".to_string(),
             message: format!("Failed to create runner: {}", e),
         })?;
 
-        // Initial prompt to start the loop
-        let initial_content = Content {
-            role: "user".to_string(),
-            parts: vec![Part::Text {
-                text: "Start implementing tasks. Read progress first, then get the next task and implement it.".to_string(),
-            }],
-        };
+        // 0.5.0: Use Content builder
+        let initial_content = Content::new("user")
+            .with_text("Start implementing tasks. Read progress first, then get the next task and implement it.");
 
         output.debug("runner", "Sending initial prompt to LLM");
 
         // Run the agent
         let mut event_stream = runner
-            .run("ralph-agent".to_string(), session_id, initial_content)
+            .run(
+                adk_rust::UserId::try_from("ralph-agent").map_err(|e| RalphError::Agent { agent: "ralph-loop".to_string(), message: e.to_string() })?,
+                adk_rust::SessionId::try_from(session_id.as_str()).map_err(|e| RalphError::Agent { agent: "ralph-loop".to_string(), message: e.to_string() })?,
+                initial_content,
+            )
             .await
             .map_err(|e| RalphError::Agent {
                 agent: "ralph-loop".to_string(),
@@ -678,65 +705,7 @@ impl RalphLoopAgent {
     }
 }
 
-/// Create an LLM model from configuration.
-async fn create_model_from_config(config: &ModelConfig) -> Result<Arc<dyn Llm>> {
-    use std::env;
-
-    let model: Arc<dyn Llm> = match config.provider.to_lowercase().as_str() {
-        "anthropic" => {
-            use adk_rust::model::anthropic::{AnthropicClient, AnthropicConfig};
-
-            let api_key = env::var("ANTHROPIC_API_KEY").map_err(|_| {
-                RalphError::Configuration("ANTHROPIC_API_KEY environment variable not set".into())
-            })?;
-            let anthropic_config = AnthropicConfig::new(api_key, &config.model_name);
-            let client = AnthropicClient::new(anthropic_config).map_err(|e| RalphError::Model {
-                provider: "anthropic".into(),
-                message: e.to_string(),
-            })?;
-            Arc::new(client)
-        }
-        "openai" => {
-            use adk_rust::model::openai::{OpenAIClient, OpenAIConfig};
-
-            let api_key = env::var("OPENAI_API_KEY").map_err(|_| {
-                RalphError::Configuration("OPENAI_API_KEY environment variable not set".into())
-            })?;
-            let openai_config = OpenAIConfig::new(api_key, &config.model_name);
-            let client = OpenAIClient::new(openai_config).map_err(|e| RalphError::Model {
-                provider: "openai".into(),
-                message: e.to_string(),
-            })?;
-            Arc::new(client)
-        }
-        "gemini" => {
-            use adk_rust::model::GeminiModel;
-
-            let api_key = env::var("GEMINI_API_KEY")
-                .or_else(|_| env::var("GOOGLE_API_KEY"))
-                .map_err(|_| {
-                    RalphError::Configuration(
-                        "GEMINI_API_KEY or GOOGLE_API_KEY environment variable not set".into(),
-                    )
-                })?;
-            let client = GeminiModel::new(api_key, &config.model_name).map_err(|e| {
-                RalphError::Model {
-                    provider: "gemini".into(),
-                    message: e.to_string(),
-                }
-            })?;
-            Arc::new(client)
-        }
-        provider => {
-            return Err(RalphError::Configuration(format!(
-                "Unsupported model provider: {}. Supported: anthropic, openai, gemini",
-                provider
-            )));
-        }
-    };
-
-    Ok(model)
-}
+// Model creation delegated to crate::model_factory::create_model_from_config
 
 #[cfg(test)]
 mod tests {

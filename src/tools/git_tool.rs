@@ -29,13 +29,13 @@ impl GitTool {
             .args(args)
             .current_dir(&self.project_path)
             .output()
-            .map_err(|e| adk_rust::AdkError::Tool(format!("Failed to run git: {}", e)))?;
+            .map_err(|e| adk_rust::AdkError::tool(format!("Failed to run git: {}", e)))?;
 
         let stdout = String::from_utf8_lossy(&output.stdout).to_string();
         let stderr = String::from_utf8_lossy(&output.stderr).to_string();
 
         if !output.status.success() {
-            return Err(adk_rust::AdkError::Tool(format!(
+            return Err(adk_rust::AdkError::tool(format!(
                 "Git command failed: {}",
                 if stderr.is_empty() { &stdout } else { &stderr }
             )));
@@ -100,7 +100,7 @@ impl Tool for GitTool {
         }
 
         let args: Args = serde_json::from_value(args)
-            .map_err(|e| adk_rust::AdkError::Tool(format!("Invalid arguments: {}", e)))?;
+            .map_err(|e| adk_rust::AdkError::tool(format!("Invalid arguments: {}", e)))?;
 
         match args.operation.as_str() {
             "status" => {
@@ -142,7 +142,7 @@ impl Tool for GitTool {
             }
             "commit" => {
                 let message = args.message.ok_or_else(|| {
-                    adk_rust::AdkError::Tool(
+                    adk_rust::AdkError::tool(
                         "'message' is required for commit operation".to_string(),
                     )
                 })?;
@@ -182,7 +182,7 @@ impl Tool for GitTool {
                     "diff": output
                 }))
             }
-            op => Err(adk_rust::AdkError::Tool(format!(
+            op => Err(adk_rust::AdkError::tool(format!(
                 "Unknown operation: {}. Use: status, add, commit, diff",
                 op
             ))),

@@ -354,7 +354,7 @@ async fn main() -> Result<()> {
             eprintln!();
             eprintln!("With contents:");
             eprintln!("  # Required: API key for your provider");
-            eprintln!("  GEMINI_API_KEY=your-api-key");
+            eprintln!("  GOOGLE_API_KEY=your-api-key");
             eprintln!("  # or ANTHROPIC_API_KEY=your-api-key");
             eprintln!("  # or OPENAI_API_KEY=your-api-key");
             eprintln!();

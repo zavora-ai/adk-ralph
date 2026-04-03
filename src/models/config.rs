@@ -18,7 +18,11 @@ use std::path::Path;
 use std::str::FromStr;
 
 /// Supported model providers.
-pub const SUPPORTED_PROVIDERS: &[&str] = &["openai", "anthropic", "gemini", "ollama"];
+pub const SUPPORTED_PROVIDERS: &[&str] = &[
+    "gemini", "openai", "anthropic", "deepseek", "groq", "ollama",
+    "fireworks", "together", "mistral", "perplexity", "cerebras", "sambanova",
+    "bedrock", "azure-ai",
+];
 
 /// Maximum allowed value for max_iterations to prevent runaway loops.
 pub const MAX_ITERATIONS_LIMIT: usize = 10000;
@@ -144,7 +148,7 @@ impl std::error::Error for ValidationError {}
 /// Configuration for a single LLM model.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ModelConfig {
-    /// Model provider ("anthropic", "openai", "gemini", "ollama")
+    /// Model provider (see [`SUPPORTED_PROVIDERS`] for valid values)
     pub provider: String,
     /// Specific model name (e.g., "claude-opus-4-5", "gpt-4o")
     pub model_name: String,

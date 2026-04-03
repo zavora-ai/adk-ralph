@@ -363,7 +363,7 @@ impl Tool for ProgressTool {
     async fn execute(&self, _ctx: Arc<dyn ToolContext>, args: Value) -> AdkResult<Value> {
         let operation = args["operation"]
             .as_str()
-            .ok_or_else(|| adk_rust::AdkError::Tool("Missing 'operation' field".to_string()))?;
+            .ok_or_else(|| adk_rust::AdkError::tool("Missing 'operation' field".to_string()))?;
 
         // Create span for tool call
         let span = tool_call_span("progress", operation);
@@ -375,17 +375,17 @@ impl Tool for ProgressTool {
         info!(operation = %operation, "Executing progress tool");
 
         match operation {
-            "read" => self.read().await.map_err(adk_rust::AdkError::Tool),
+            "read" => self.read().await.map_err(|e| adk_rust::AdkError::tool(e)),
             "append" => {
                 let entry: ProgressEntryInput = serde_json::from_value(args["entry"].clone())
-                    .map_err(|e| adk_rust::AdkError::Tool(format!("Invalid entry: {}", e)))?;
-                self.append(entry).await.map_err(adk_rust::AdkError::Tool)
+                    .map_err(|e| adk_rust::AdkError::tool(format!("Invalid entry: {}", e)))?;
+                self.append(entry).await.map_err(|e| adk_rust::AdkError::tool(e))
             }
             "summary" => {
                 let tasks_remaining = args["tasks_remaining"].as_u64().unwrap_or(0) as usize;
-                self.summary(tasks_remaining).await.map_err(adk_rust::AdkError::Tool)
+                self.summary(tasks_remaining).await.map_err(|e| adk_rust::AdkError::tool(e))
             }
-            _ => Err(adk_rust::AdkError::Tool(format!(
+            _ => Err(adk_rust::AdkError::tool(format!(
                 "Unknown operation '{}'. Valid operations: read, append, summary",
                 operation
             ))),

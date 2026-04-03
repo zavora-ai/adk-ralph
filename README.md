@@ -13,7 +13,7 @@ Ralph is a multi-agent autonomous development system that transforms a user's id
 - **Priority-Based Task Selection**: Implements highest priority tasks first with dependency checking
 - **Progress Tracking**: Append-only progress log captures learnings and gotchas
 - **Test-Before-Commit**: Only commits code that passes tests
-- **Multi-Provider LLM Support**: Anthropic, OpenAI, Gemini, Ollama
+- **Multi-Provider LLM Support**: Gemini, OpenAI, Anthropic, DeepSeek, Groq, Ollama, Fireworks, Together, Mistral, Perplexity, Cerebras, SambaNova, Bedrock, Azure AI
 - **Multi-Language Support**: Rust, Python, TypeScript, Go, Java
 - **Telemetry Integration**: Full observability with OpenTelemetry
 
@@ -82,7 +82,7 @@ flowchart TB
 | Architect Agent | Gemini | `gemini-3-pro-preview` | Configurable | Complex design decisions |
 | Ralph Loop Agent | Gemini | `gemini-2.5-flash` | Disabled | Fast implementation iterations |
 
-> **Note:** Gemini 3 models require [thought signatures](https://ai.google.dev/gemini-api/docs/thought-signatures) for tool calls. Since `adk-rust` v0.3.2 doesn't support this yet, the loop agent (which makes heavy use of tools) defaults to `gemini-2.5-flash`. The PRD and Architect agents work fine with Gemini 3 since they don't use multi-turn tool calling.
+> **Note:** With `adk-rust` v0.5.0, all agents benefit from tool timeout, retry budgets, and circuit breakers. The loop agent also uses `LlmEventSummarizer` for automatic context compaction during long-running sessions.
 
 All agents are fully configurable — see [Configuration](#configuration) for per-agent provider and model overrides.
 
@@ -91,10 +91,13 @@ All agents are fully configurable — see [Configuration](#configuration) for pe
 Ralph is built on the [adk-rust](https://crates.io/crates/adk-rust) framework, using its unified crate with feature flags:
 
 - **Core**: `Agent`, `Content`, `Part` traits for agent abstraction
-- **Models**: Provider clients for Anthropic, OpenAI, Gemini, Ollama
-- **Runner**: Agent execution with session management
+- **Models**: Provider clients for Gemini, OpenAI, Anthropic, DeepSeek, Groq, Ollama, Fireworks, Together, Mistral, Perplexity, Cerebras, SambaNova, Bedrock, Azure AI
+- **Runner**: Agent execution with session management and context compaction
 - **Sessions**: `InMemorySessionService` for session state
-- **Telemetry**: OpenTelemetry integration for tracing and metrics
+- **Telemetry**: OpenTelemetry 0.31 integration for tracing and metrics
+- **Agents**: `LlmAgent`, `LoopAgent`, `SequentialAgent`, `ParallelAgent`, `LlmEventSummarizer`
+- **Tools**: `FunctionTool`, `ExitLoopTool`, `McpToolset`, `BasicToolset`, `FilteredToolset`
+- **Resilience**: Tool timeout, retry budgets, circuit breakers per agent
 
 ### Tools
 
@@ -136,7 +139,7 @@ cp .env.example .env
 
 # 2. Set your API key (pick your provider)
 # For Gemini (default):
-export GEMINI_API_KEY=your-key
+export GOOGLE_API_KEY=your-key
 # Or Anthropic:
 export ANTHROPIC_API_KEY=your-key
 # Or OpenAI:
@@ -180,9 +183,19 @@ Set at least one API key based on your chosen provider:
 
 | Variable | Description |
 |----------|-------------|
-| `GEMINI_API_KEY` | Google Gemini API key (default provider) |
+| `GOOGLE_API_KEY` | Google Gemini API key (default provider) |
 | `ANTHROPIC_API_KEY` | Anthropic API key for Claude models |
 | `OPENAI_API_KEY` | OpenAI API key for GPT models |
+| `DEEPSEEK_API_KEY` | DeepSeek API key |
+| `GROQ_API_KEY` | Groq API key for ultra-fast inference |
+| `FIREWORKS_API_KEY` | Fireworks AI API key |
+| `TOGETHER_API_KEY` | Together AI API key |
+| `MISTRAL_API_KEY` | Mistral AI API key |
+| `PERPLEXITY_API_KEY` | Perplexity API key |
+| `CEREBRAS_API_KEY` | Cerebras API key |
+| `SAMBANOVA_API_KEY` | SambaNova API key |
+| `AZURE_AI_API_KEY` | Azure AI Inference API key |
+| `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | Amazon Bedrock (IAM credentials) |
 
 ### Per-Agent Model Configuration
 
@@ -200,15 +213,17 @@ Each agent can use a different model and provider:
 | `RALPH_LOOP_MODEL` | `gemini-2.5-flash` | Model for Ralph Loop Agent |
 | `RALPH_LOOP_THINKING` | `false` | Enable thinking mode |
 
-**Supported Providers**: `anthropic`, `openai`, `gemini`, `ollama`
+**Supported Providers**: `gemini`, `openai`, `anthropic`, `deepseek`, `groq`, `ollama`, `fireworks`, `together`, `mistral`, `perplexity`, `cerebras`, `sambanova`, `bedrock`, `azure-ai`
 
-### Current Model Names (Feb 2026)
+### Current Model Names (Apr 2026)
 
 | Provider | Models |
 |----------|--------|
-| Gemini | `gemini-2.5-pro`, `gemini-2.5-flash`, `gemini-2.5-flash-lite`, `gemini-3-pro-preview`, `gemini-3-flash-preview` |
-| Anthropic | `claude-opus-4-6`, `claude-sonnet-4-5-20250929`, `claude-haiku-4-5-20251001`, `claude-sonnet-4-20250514` |
+| Gemini | `gemini-3.1-pro-preview`, `gemini-3-pro-preview`, `gemini-3-flash-preview`, `gemini-2.5-pro`, `gemini-2.5-flash`, `gemini-2.5-flash-lite` |
+| Anthropic | `claude-opus-4-6`, `claude-sonnet-4-6`, `claude-haiku-4-5-20251001`, `claude-sonnet-4-5-20250929` |
 | OpenAI | `gpt-5.2`, `gpt-5.1`, `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-4.1`, `o3`, `o4-mini` |
+| DeepSeek | `deepseek-r1-0528`, `deepseek-r1`, `deepseek-v3.1`, `deepseek-chat` |
+| Groq | `llama-4-scout`, `llama-3.1-70b-versatile`, `llama-3.1-8b-instant` |
 
 ### Execution Settings
 
@@ -245,7 +260,7 @@ All paths are relative to `RALPH_PROJECT_PATH`:
 #### Minimal (Gemini — default)
 
 ```bash
-export GEMINI_API_KEY=your-key
+export GOOGLE_API_KEY=your-key
 cargo run -- "Create a REST API in Rust"
 ```
 
@@ -284,6 +299,30 @@ export RALPH_ARCHITECT_PROVIDER=ollama
 export RALPH_ARCHITECT_MODEL=llama3.1:70b
 export RALPH_LOOP_PROVIDER=ollama
 export RALPH_LOOP_MODEL=llama3.1:8b
+```
+
+#### DeepSeek (Cost-Effective Reasoning)
+
+```bash
+export DEEPSEEK_API_KEY=your-key
+export RALPH_PRD_PROVIDER=deepseek
+export RALPH_PRD_MODEL=deepseek-r1
+export RALPH_ARCHITECT_PROVIDER=deepseek
+export RALPH_ARCHITECT_MODEL=deepseek-r1
+export RALPH_LOOP_PROVIDER=deepseek
+export RALPH_LOOP_MODEL=deepseek-chat
+```
+
+#### Groq (Ultra-Fast Inference)
+
+```bash
+export GROQ_API_KEY=your-key
+export RALPH_PRD_PROVIDER=groq
+export RALPH_PRD_MODEL=llama-3.1-70b-versatile
+export RALPH_ARCHITECT_PROVIDER=groq
+export RALPH_ARCHITECT_MODEL=llama-3.1-70b-versatile
+export RALPH_LOOP_PROVIDER=groq
+export RALPH_LOOP_MODEL=llama-3.1-8b-instant
 ```
 
 #### Programmatic

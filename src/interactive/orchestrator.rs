@@ -11,6 +11,7 @@
 //! - 2.3: THE Orchestrator_Agent SHALL have access to all required tools
 
 use crate::models::{ModelConfig, RalphConfig};
+use crate::model_factory::create_model_from_config;
 use crate::tools::{
     AddFeatureTool, FileTool, GetTimeTool, GitTool, ProgressTool, RunPipelineTool,
     RunProjectTool, TaskTool, WebSearchTool,
@@ -20,6 +21,7 @@ use adk_rust::agent::LlmAgentBuilder;
 use adk_rust::{Agent, Llm, Tool};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Instruction prompt for the Orchestrator Agent.
 ///
@@ -238,12 +240,18 @@ impl OrchestratorAgentBuilder {
         // Create all tools
         let tools = create_tools(&project_path, self.config.clone())?;
 
-        // Build the LlmAgent with all tools
+        // Build the LlmAgent with all tools and 0.5.0 resilience features
         let mut builder = LlmAgentBuilder::new("orchestrator-agent")
             .description("Intelligent orchestrator that routes user requests to appropriate tools")
             .model(model)
             .instruction(ORCHESTRATOR_INSTRUCTION)
-            .max_iterations(self.max_iterations);
+            .max_iterations(self.max_iterations)
+            // 0.5.0: per-tool execution timeout (5 min for pipeline/build tools)
+            .tool_timeout(Duration::from_secs(300))
+            // 0.5.0: auto-retry transient tool failures
+            .default_retry_budget(adk_rust::RetryBudget::new(2, Duration::from_millis(500)))
+            // 0.5.0: disable a tool after 5 consecutive failures
+            .circuit_breaker_threshold(5);
 
         // Add all tools to the agent
         for tool in &tools {
@@ -309,65 +317,7 @@ fn create_tools(
     Ok(tools)
 }
 
-/// Create an LLM model from configuration.
-async fn create_model_from_config(config: &ModelConfig) -> Result<Arc<dyn Llm>> {
-    use std::env;
-
-    let model: Arc<dyn Llm> = match config.provider.to_lowercase().as_str() {
-        "anthropic" => {
-            use adk_rust::model::anthropic::{AnthropicClient, AnthropicConfig};
-
-            let api_key = env::var("ANTHROPIC_API_KEY").map_err(|_| {
-                RalphError::Configuration("ANTHROPIC_API_KEY environment variable not set".into())
-            })?;
-            let anthropic_config = AnthropicConfig::new(api_key, &config.model_name);
-            let client = AnthropicClient::new(anthropic_config).map_err(|e| RalphError::Model {
-                provider: "anthropic".into(),
-                message: e.to_string(),
-            })?;
-            Arc::new(client)
-        }
-        "openai" => {
-            use adk_rust::model::openai::{OpenAIClient, OpenAIConfig};
-
-            let api_key = env::var("OPENAI_API_KEY").map_err(|_| {
-                RalphError::Configuration("OPENAI_API_KEY environment variable not set".into())
-            })?;
-            let openai_config = OpenAIConfig::new(api_key, &config.model_name);
-            let client = OpenAIClient::new(openai_config).map_err(|e| RalphError::Model {
-                provider: "openai".into(),
-                message: e.to_string(),
-            })?;
-            Arc::new(client)
-        }
-        "gemini" => {
-            use adk_rust::model::GeminiModel;
-
-            let api_key = env::var("GEMINI_API_KEY")
-                .or_else(|_| env::var("GOOGLE_API_KEY"))
-                .map_err(|_| {
-                    RalphError::Configuration(
-                        "GEMINI_API_KEY or GOOGLE_API_KEY environment variable not set".into(),
-                    )
-                })?;
-            let client = GeminiModel::new(api_key, &config.model_name).map_err(|e| {
-                RalphError::Model {
-                    provider: "gemini".into(),
-                    message: e.to_string(),
-                }
-            })?;
-            Arc::new(client)
-        }
-        provider => {
-            return Err(RalphError::Configuration(format!(
-                "Unsupported model provider: {}. Supported: anthropic, openai, gemini",
-                provider
-            )));
-        }
-    };
-
-    Ok(model)
-}
+// Model creation delegated to crate::model_factory::create_model_from_config
 
 /// List of required tool names for the orchestrator.
 pub const REQUIRED_TOOLS: &[&str] = &[

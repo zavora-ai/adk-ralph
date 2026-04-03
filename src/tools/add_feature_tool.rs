@@ -87,13 +87,13 @@ impl AddFeatureTool {
     fn load_prd(&self) -> Result<PrdDocument> {
         let path = self.prd_path();
         if !path.exists() {
-            return Err(AdkError::Tool(
+            return Err(AdkError::tool(
                 "No PRD found. Run the pipeline first to create a project.".to_string(),
             ));
         }
         
         PrdDocument::load_markdown(&path)
-            .map_err(|e| AdkError::Tool(format!("Failed to load PRD: {}", e)))
+            .map_err(|e| AdkError::tool(format!("Failed to load PRD: {}", e)))
     }
 
     /// Save the PRD document.
@@ -101,27 +101,27 @@ impl AddFeatureTool {
         let path = self.prd_path();
         let markdown = prd.to_markdown();
         std::fs::write(&path, markdown)
-            .map_err(|e| AdkError::Tool(format!("Failed to save PRD: {}", e)))
+            .map_err(|e| AdkError::tool(format!("Failed to save PRD: {}", e)))
     }
 
     /// Load the existing task list.
     fn load_tasks(&self) -> Result<TaskList> {
         let path = self.tasks_path();
         if !path.exists() {
-            return Err(AdkError::Tool(
+            return Err(AdkError::tool(
                 "No tasks found. Run the pipeline first to create a project.".to_string(),
             ));
         }
         
         TaskList::load(&path)
-            .map_err(|e| AdkError::Tool(format!("Failed to load tasks: {}", e)))
+            .map_err(|e| AdkError::tool(format!("Failed to load tasks: {}", e)))
     }
 
     /// Save the task list.
     fn save_tasks(&self, tasks: &TaskList) -> Result<()> {
         let path = self.tasks_path();
         tasks.save(&path)
-            .map_err(|e| AdkError::Tool(format!("Failed to save tasks: {}", e)))
+            .map_err(|e| AdkError::tool(format!("Failed to save tasks: {}", e)))
     }
 
     /// Generate the next user story ID.
@@ -310,7 +310,7 @@ impl Tool for AddFeatureTool {
         }
 
         let args: Args = serde_json::from_value(args)
-            .map_err(|e| AdkError::Tool(format!("Invalid arguments: {}", e)))?;
+            .map_err(|e| AdkError::tool(format!("Invalid arguments: {}", e)))?;
 
         tracing::info!(
             feature = %args.feature,

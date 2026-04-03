@@ -10,6 +10,7 @@
 //! - `output_key` to store PRD in session state for downstream agents
 
 use crate::models::ModelConfig;
+use crate::model_factory::create_model_from_config;
 use crate::{RalphError, Result};
 use adk_rust::agent::LlmAgentBuilder;
 use adk_rust::{Agent, Llm};
@@ -228,10 +229,13 @@ impl PrdAgentBuilder {
         });
 
         // Build the LlmAgent with output_schema for structured response
+        // 0.5.0: use temperature() and max_output_tokens() builder methods
         let agent = LlmAgentBuilder::new("prd-agent")
             .description("Generates Product Requirements Document from project description")
             .model(model)
             .instruction(PRD_INSTRUCTION)
+            .temperature(self.model_config.temperature)
+            .max_output_tokens(self.model_config.max_tokens as i32)
             .output_schema(prd_schema)
             .output_key("prd") // Store output in session state
             .build()
@@ -248,65 +252,7 @@ impl PrdAgentBuilder {
 }
 
 
-/// Create an LLM model from configuration.
-async fn create_model_from_config(config: &ModelConfig) -> Result<Arc<dyn Llm>> {
-    use std::env;
-
-    let model: Arc<dyn Llm> = match config.provider.to_lowercase().as_str() {
-        "anthropic" => {
-            use adk_rust::model::anthropic::{AnthropicClient, AnthropicConfig};
-
-            let api_key = env::var("ANTHROPIC_API_KEY").map_err(|_| {
-                RalphError::Configuration("ANTHROPIC_API_KEY environment variable not set".into())
-            })?;
-            let anthropic_config = AnthropicConfig::new(api_key, &config.model_name);
-            let client = AnthropicClient::new(anthropic_config).map_err(|e| RalphError::Model {
-                provider: "anthropic".into(),
-                message: e.to_string(),
-            })?;
-            Arc::new(client)
-        }
-        "openai" => {
-            use adk_rust::model::openai::{OpenAIClient, OpenAIConfig};
-
-            let api_key = env::var("OPENAI_API_KEY").map_err(|_| {
-                RalphError::Configuration("OPENAI_API_KEY environment variable not set".into())
-            })?;
-            let openai_config = OpenAIConfig::new(api_key, &config.model_name);
-            let client = OpenAIClient::new(openai_config).map_err(|e| RalphError::Model {
-                provider: "openai".into(),
-                message: e.to_string(),
-            })?;
-            Arc::new(client)
-        }
-        "gemini" => {
-            use adk_rust::model::GeminiModel;
-
-            let api_key = env::var("GEMINI_API_KEY")
-                .or_else(|_| env::var("GOOGLE_API_KEY"))
-                .map_err(|_| {
-                    RalphError::Configuration(
-                        "GEMINI_API_KEY or GOOGLE_API_KEY environment variable not set".into(),
-                    )
-                })?;
-            let client = GeminiModel::new(api_key, &config.model_name).map_err(|e| {
-                RalphError::Model {
-                    provider: "gemini".into(),
-                    message: e.to_string(),
-                }
-            })?;
-            Arc::new(client)
-        }
-        provider => {
-            return Err(RalphError::Configuration(format!(
-                "Unsupported model provider: {}. Supported: anthropic, openai, gemini",
-                provider
-            )));
-        }
-    };
-
-    Ok(model)
-}
+// Model creation delegated to crate::model_factory::create_model_from_config
 
 #[cfg(test)]
 mod tests {
@@ -386,22 +332,26 @@ impl PrdAgent {
             plugin_manager: None,
             compaction_config: None,
             run_config: None,
+            context_cache_config: None,
+            cache_capable: None,
+            request_context: None,
+            cancellation_token: None,
         }).map_err(|e| RalphError::Agent {
             agent: "prd".to_string(),
             message: e.to_string(),
         })?;
 
-        // Create user content with the prompt
-        let user_content = Content {
-            role: "user".to_string(),
-            parts: vec![Part::Text {
-                text: format!("Generate a PRD for the following project:\n\n{}", prompt),
-            }],
-        };
+        // 0.5.0: Use Content builder
+        let user_content = Content::new("user")
+            .with_text(format!("Generate a PRD for the following project:\n\n{}", prompt));
 
         // Run the agent and collect the response
         let mut stream = runner
-            .run("user".to_string(), session_id, user_content)
+            .run(
+                adk_rust::UserId::try_from("user").map_err(|e| RalphError::Agent { agent: "prd".to_string(), message: e.to_string() })?,
+                adk_rust::SessionId::try_from(session_id.as_str()).map_err(|e| RalphError::Agent { agent: "prd".to_string(), message: e.to_string() })?,
+                user_content,
+            )
             .await
             .map_err(|e| RalphError::Agent {
                 agent: "prd".to_string(),

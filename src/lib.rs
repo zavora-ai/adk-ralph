@@ -46,6 +46,7 @@
 pub mod agents;
 pub mod error;
 pub mod interactive;
+pub mod model_factory;
 pub mod models;
 pub mod orchestrator;
 pub mod output;
@@ -110,3 +111,6 @@ pub use interactive::{InteractiveRepl, InteractiveReplBuilder, Message, Orchestr
 
 // Re-export output
 pub use output::{RalphOutput, process_event_part};
+
+// Re-export model factory
+pub use model_factory::create_model_from_config;

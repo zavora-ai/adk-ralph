@@ -241,8 +241,8 @@ impl RunProjectTool {
             child,
         )
         .await
-        .map_err(|_| AdkError::Tool(format!("Command timed out after {}s: {} {}", timeout_secs, program, args.join(" "))))?
-        .map_err(|e| AdkError::Tool(format!("Failed to execute command: {}", e)))?;
+        .map_err(|_| AdkError::tool(format!("Command timed out after {}s: {} {}", timeout_secs, program, args.join(" "))))?
+        .map_err(|e| AdkError::tool(format!("Failed to execute command: {}", e)))?;
 
         let exit_code = output.status.code().unwrap_or(-1);
         let stdout = String::from_utf8_lossy(&output.stdout).to_string();
@@ -298,7 +298,7 @@ impl Tool for RunProjectTool {
         }
 
         let args: Args = serde_json::from_value(args)
-            .map_err(|e| AdkError::Tool(format!("Invalid arguments: {}", e)))?;
+            .map_err(|e| AdkError::tool(format!("Invalid arguments: {}", e)))?;
 
         // Detect language
         let language = self.detect_language();
@@ -315,7 +315,7 @@ impl Tool for RunProjectTool {
             "run" => self.get_run_command(language, &args.args),
             "test" => self.get_test_command(language),
             op => {
-                return Err(AdkError::Tool(format!(
+                return Err(AdkError::tool(format!(
                     "Unknown operation: {}. Use 'run' or 'test'",
                     op
                 )));
