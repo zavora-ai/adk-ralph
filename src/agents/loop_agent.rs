@@ -521,6 +521,8 @@ impl RalphLoopAgent {
             memory_service: None,
             plugin_manager: None,
             compaction_config,
+            intra_compaction_config: None,
+            intra_compaction_summarizer: None,
             run_config: None,
             context_cache_config: None,
             cache_capable: None,
