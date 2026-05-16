@@ -19,7 +19,7 @@ use std::str::FromStr;
 
 /// Supported model providers.
 pub const SUPPORTED_PROVIDERS: &[&str] = &[
-    "gemini", "openai", "anthropic", "deepseek", "groq", "ollama",
+    "gemini", "openai", "openrouter", "anthropic", "deepseek", "groq", "ollama",
     "fireworks", "together", "mistral", "perplexity", "cerebras", "sambanova",
     "bedrock", "azure-ai",
 ];

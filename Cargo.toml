@@ -1,6 +1,6 @@
 [package]
 name = "adk-ralph"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 rust-version = "1.85.0"
 license = "Apache-2.0"
@@ -18,12 +18,15 @@ name = "ralph"
 path = "src/main.rs"
 
 [dependencies]
-# ADK-Rust 0.5.0 umbrella crate with all provider features
-adk-rust = { version = "0.5.0", features = [
-    "agents", "models", "tools", "runner", "sessions", "telemetry",
-    "gemini", "openai", "anthropic", "deepseek", "groq", "ollama",
+# ADK-Rust 0.8.0 umbrella crate — "standard" tier gives us agents, models, tools,
+# sessions, runner, telemetry, auth, guardrail, plugin, eval, graph, server, skills,
+# artifacts, memory, openai, anthropic. We add extra provider features on top.
+adk-rust = { version = "0.8.0", features = [
+    "standard",
+    "deepseek", "groq", "ollama",
     "fireworks", "together", "mistral", "perplexity", "cerebras", "sambanova",
-    "bedrock", "azure-ai",
+    "bedrock", "azure-ai", "openrouter",
+    "mcp", "telemetry-otlp",
 ] }
 
 # Async runtime

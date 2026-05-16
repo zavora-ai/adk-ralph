@@ -2,6 +2,42 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.6.0] - 2026-05-11
+
+### ⚡ Upgraded to ADK-Rust 0.8.0
+
+Major upgrade from adk-rust 0.5.0 to 0.8.0, adopting the new tiered feature system and gaining access to new capabilities.
+
+### Added
+
+- **OpenRouter provider** — New `openrouter` provider support via `adk_rust::model::openrouter`
+- **MCP tool support** — Enabled `mcp` feature for Model Context Protocol tool integration
+- **Standard tier features** — Now using the `standard` feature tier which includes:
+  - `tools` — Full tool framework
+  - `auth` — Declarative security with scope guards
+  - `guardrail` — Input/output guardrails
+  - `plugin` — Plugin lifecycle hooks
+  - `eval` — Agent evaluation framework
+  - `graph` — Graph-based workflow agents
+  - `server` — HTTP server and A2A protocol
+  - `skills` — Reusable agent skills
+  - `artifacts` — Artifact storage
+  - `memory` — Memory services
+  - `anthropic-client` — Direct Anthropic client access
+- **OTLP telemetry** — Enabled `telemetry-otlp` feature for OpenTelemetry OTLP export
+- **Intra-compaction support** — `RunnerConfig` now supports `intra_compaction_config` and `intra_compaction_summarizer` for within-invocation context compaction
+
+### Changed
+
+- **Feature flags restructured** — Moved from individual feature flags (`agents`, `models`, `tools`, `runner`, `sessions`, `telemetry`) to the `standard` tier which bundles production-ready features
+- **Model constructors now take references** — `GeminiModel::new(&api_key, model)`, `OpenAIConfig::new(&api_key, model)`, `AnthropicConfig::new(&api_key, model)`, etc. now take `&str` references instead of owned `String`
+- **`RunnerConfig`** — Added new fields: `intra_compaction_config`, `intra_compaction_summarizer`
+- **`SUPPORTED_PROVIDERS`** expanded from 14 to 15 providers (added `openrouter`)
+
+### Removed
+
+- Individual feature flags (`agents`, `models`, `tools`, `runner`, `sessions`, `telemetry`, `gemini`, `openai`, `anthropic`) replaced by `standard` tier which includes all of these
+
 ## [0.5.0] - 2026-04-03
 
 ### ⚡ Upgraded to ADK-Rust 0.5.0
