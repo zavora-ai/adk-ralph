@@ -338,7 +338,7 @@ impl RalphLoopAgentBuilder {
             inst
         });
 
-        // Build the inner LlmAgent with all tools and 0.5.0 resilience features
+        // Build the inner LlmAgent with all tools, resilience, and 0.8.2 callbacks
         let mut llm_builder = LlmAgentBuilder::new("ralph-worker")
             .description("Implements tasks autonomously using available tools")
             .instruction(instruction)
@@ -349,12 +349,18 @@ impl RalphLoopAgentBuilder {
             .tool(file_tool)
             .tool(git_tool)
             .tool(exit_loop_tool)
-            // 0.5.0: per-tool execution timeout (5 min for long-running tests/builds)
+            // Resilience: per-tool execution timeout (5 min for long-running tests/builds)
             .tool_timeout(Duration::from_secs(300))
-            // 0.5.0: auto-retry transient tool failures (max 2 retries)
+            // Resilience: auto-retry transient tool failures (max 2 retries)
             .default_retry_budget(adk_rust::RetryBudget::new(2, Duration::from_millis(500)))
-            // 0.5.0: disable a tool after 5 consecutive failures
-            .circuit_breaker_threshold(5);
+            // Resilience: disable a tool after 5 consecutive failures
+            .circuit_breaker_threshold(5)
+            // 0.8.2 Callback: track token usage from every LLM response
+            .after_model_callback(crate::callbacks::token_tracking_callback())
+            // 0.8.2 Callback: audit tool executions (log success/failure)
+            .after_tool_callback_full(crate::callbacks::tool_auditing_callback())
+            // 0.8.2 Guardrail: block file operations that escape project root
+            .before_tool_callback(crate::callbacks::path_guardrail_callback(self.project_path.clone()));
 
         // Add any additional tools
         for tool in self.additional_tools {
@@ -501,7 +507,7 @@ impl RalphLoopAgent {
                 message: format!("Failed to create session: {}", e),
             })?;
 
-        // 0.5.0: Context compaction — summarize older events to keep context bounded
+        // Context compaction — summarize older events to keep context bounded
         let compaction_config = self.summarizer_model.as_ref().map(|model| {
             use adk_rust::runner::EventsCompactionConfig;
             let summarizer = LlmEventSummarizer::new(model.clone());
@@ -510,6 +516,19 @@ impl RalphLoopAgent {
                 overlap_size: 1,         // Keep 1 event overlap for continuity
                 summarizer: Arc::new(summarizer),
             }
+        });
+
+        // 0.8.2: Intra-compaction — compact context WITHIN a single long invocation
+        // This prevents context overflow when the loop agent processes many tasks in one turn
+        let intra_compaction_config = Some(adk_rust::IntraCompactionConfig {
+            token_threshold: 50_000,       // Trigger compaction after ~50k tokens within one invocation
+            overlap_event_count: 8,        // Keep 8 most recent events for continuity
+            chars_per_token: 4,            // Standard chars-per-token ratio
+        });
+
+        let intra_compaction_summarizer = self.summarizer_model.as_ref().map(|model| {
+            let summarizer = LlmEventSummarizer::new(model.clone());
+            Arc::new(summarizer) as Arc<dyn adk_rust::BaseEventsSummarizer>
         });
 
         // Create runner with the loop agent
@@ -521,8 +540,8 @@ impl RalphLoopAgent {
             memory_service: None,
             plugin_manager: None,
             compaction_config,
-            intra_compaction_config: None,
-            intra_compaction_summarizer: None,
+            intra_compaction_config,
+            intra_compaction_summarizer,
             run_config: None,
             context_cache_config: None,
             cache_capable: None,

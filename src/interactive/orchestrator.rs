@@ -240,18 +240,24 @@ impl OrchestratorAgentBuilder {
         // Create all tools
         let tools = create_tools(&project_path, self.config.clone())?;
 
-        // Build the LlmAgent with all tools and 0.5.0 resilience features
+        // Build the LlmAgent with all tools, resilience, and 0.8.2 callbacks
         let mut builder = LlmAgentBuilder::new("orchestrator-agent")
             .description("Intelligent orchestrator that routes user requests to appropriate tools")
             .model(model)
             .instruction(ORCHESTRATOR_INSTRUCTION)
             .max_iterations(self.max_iterations)
-            // 0.5.0: per-tool execution timeout (5 min for pipeline/build tools)
+            // Resilience: per-tool execution timeout (5 min for pipeline/build tools)
             .tool_timeout(Duration::from_secs(300))
-            // 0.5.0: auto-retry transient tool failures
+            // Resilience: auto-retry transient tool failures
             .default_retry_budget(adk_rust::RetryBudget::new(2, Duration::from_millis(500)))
-            // 0.5.0: disable a tool after 5 consecutive failures
-            .circuit_breaker_threshold(5);
+            // Resilience: disable a tool after 5 consecutive failures
+            .circuit_breaker_threshold(5)
+            // 0.8.2 Callback: track token usage from every LLM response
+            .after_model_callback(crate::callbacks::token_tracking_callback())
+            // 0.8.2 Callback: audit tool executions
+            .after_tool_callback_full(crate::callbacks::tool_auditing_callback())
+            // 0.8.2 Guardrail: block file operations that escape project root
+            .before_tool_callback(crate::callbacks::path_guardrail_callback(project_path.clone()));
 
         // Add all tools to the agent
         for tool in &tools {

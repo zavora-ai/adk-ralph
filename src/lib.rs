@@ -44,6 +44,7 @@
 //! ```
 
 pub mod agents;
+pub mod callbacks;
 pub mod error;
 pub mod interactive;
 pub mod model_factory;
