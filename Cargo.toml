@@ -21,7 +21,7 @@ path = "src/main.rs"
 # ADK-Rust 0.8.0 umbrella crate — "standard" tier gives us agents, models, tools,
 # sessions, runner, telemetry, auth, guardrail, plugin, eval, graph, server, skills,
 # artifacts, memory, openai, anthropic. We add extra provider features on top.
-adk-rust = { version = "0.8.0", features = [
+adk-rust = { version = "0.8.2", features = [
     "standard",
     "deepseek", "groq", "ollama",
     "fireworks", "together", "mistral", "perplexity", "cerebras", "sambanova",
