@@ -1,6 +1,6 @@
 # adk-ralph
 
-Ralph is a multi-agent autonomous development system that transforms a user's idea into a fully implemented project. It uses three specialized agents working in sequence:
+Ralph is a multi-agent autonomous development system built on ADK-Rust v2. It turns a developer's idea into requirements, an architecture, an executable task plan, and a working project through three specialized agents:
 
 1. **PRD Agent** — Creates structured requirements from user prompts
 2. **Architect Agent** — Creates system design and task breakdown from PRD
@@ -82,7 +82,7 @@ flowchart TB
 | Architect Agent | Gemini | `gemini-3-pro-preview` | Configurable | Complex design decisions |
 | Ralph Loop Agent | Gemini | `gemini-2.5-flash` | Disabled | Fast implementation iterations |
 
-> **Note:** With `adk-rust` v0.5.0, all agents benefit from tool timeout, retry budgets, and circuit breakers. The loop agent also uses `LlmEventSummarizer` for automatic context compaction during long-running sessions.
+> **ADK-Rust v2:** Every phase uses the shared typed agent contract, streamed events, tool policies, retry and cancellation controls, and context compaction for long-running loops.
 
 All agents are fully configurable — see [Configuration](#configuration) for per-agent provider and model overrides.
 
@@ -157,6 +157,7 @@ cargo run -- chat
 ```bash
 ralph <prompt>                    # Run full pipeline with a prompt
 ralph run <prompt>                # Same as above (explicit)
+ralph demo <prompt>               # Bounded three-iteration demonstration
 ralph resume --phase design       # Resume from a specific phase
 ralph chat                        # Start interactive REPL
 ralph chat --resume               # Resume previous chat session
@@ -164,6 +165,8 @@ ralph chat --auto-approve         # Skip change confirmations
 ralph status                      # Show pipeline status and artifacts
 ralph config                      # Validate current configuration
 ```
+
+`ralph demo` is intended for workshops, documentation, and hosted demonstrations. It asks the three real agents to build one deliberately small project, limits implementation to three iterations, reduces task retries to one, and keeps every artifact in the selected project directory.
 
 ### Global Options
 

@@ -10,11 +10,11 @@
 //! - 2.2: THE Orchestrator_Agent SHALL NOT use hardcoded intent classification or fixed rules
 //! - 2.3: THE Orchestrator_Agent SHALL have access to all required tools
 
-use crate::models::{ModelConfig, RalphConfig};
 use crate::model_factory::create_model_from_config;
+use crate::models::{ModelConfig, RalphConfig};
 use crate::tools::{
-    AddFeatureTool, FileTool, GetTimeTool, GitTool, ProgressTool, RunPipelineTool,
-    RunProjectTool, TaskTool, WebSearchTool,
+    AddFeatureTool, FileTool, GetTimeTool, GitTool, ProgressTool, RunPipelineTool, RunProjectTool,
+    TaskTool, WebSearchTool,
 };
 use crate::{RalphError, Result};
 use adk_rust::agent::LlmAgentBuilder;
@@ -240,7 +240,7 @@ impl OrchestratorAgentBuilder {
         // Create all tools
         let tools = create_tools(&project_path, self.config.clone())?;
 
-        // Build the LlmAgent with all tools, resilience, and 0.8.2 callbacks
+        // Build the LlmAgent with all tools, resilience, and v2 callbacks
         let mut builder = LlmAgentBuilder::new("orchestrator-agent")
             .description("Intelligent orchestrator that routes user requests to appropriate tools")
             .model(model)
@@ -252,12 +252,14 @@ impl OrchestratorAgentBuilder {
             .default_retry_budget(adk_rust::RetryBudget::new(2, Duration::from_millis(500)))
             // Resilience: disable a tool after 5 consecutive failures
             .circuit_breaker_threshold(5)
-            // 0.8.2 Callback: track token usage from every LLM response
+            // v2 callback: track token usage from every LLM response
             .after_model_callback(crate::callbacks::token_tracking_callback())
-            // 0.8.2 Callback: audit tool executions
+            // v2 callback: audit tool executions
             .after_tool_callback_full(crate::callbacks::tool_auditing_callback())
-            // 0.8.2 Guardrail: block file operations that escape project root
-            .before_tool_callback(crate::callbacks::path_guardrail_callback(project_path.clone()));
+            // v2 guardrail: block file operations that escape project root
+            .before_tool_callback(crate::callbacks::path_guardrail_callback(
+                project_path.clone(),
+            ));
 
         // Add all tools to the agent
         for tool in &tools {
@@ -278,10 +280,7 @@ impl OrchestratorAgentBuilder {
 }
 
 /// Create all tools for the orchestrator.
-fn create_tools(
-    project_path: &PathBuf,
-    config: Option<RalphConfig>,
-) -> Result<Vec<Arc<dyn Tool>>> {
+fn create_tools(project_path: &PathBuf, config: Option<RalphConfig>) -> Result<Vec<Arc<dyn Tool>>> {
     let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
 
     // Pipeline tool - for creating new projects
@@ -394,7 +393,7 @@ mod tests {
 
         // Verify all required tools are created
         let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
-        
+
         for required in REQUIRED_TOOLS {
             assert!(
                 tool_names.contains(required),

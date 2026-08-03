@@ -1,6 +1,6 @@
 //! ADK Callbacks for Ralph agents.
 //!
-//! This module provides callback factories that integrate with the ADK 0.8.2
+//! This module provides callback factories that integrate with ADK-Rust v2
 //! callback system for:
 //! - **Token tracking** — captures UsageMetadata from LLM responses
 //! - **Tool auditing** — logs every tool invocation with timing
@@ -19,8 +19,8 @@
 //! ```
 
 use adk_rust::{
-    AfterModelCallback, AfterToolCallbackFull, BeforeToolCallback,
-    CallbackContext, Content, LlmResponse, Tool,
+    AfterModelCallback, AfterToolCallbackFull, BeforeToolCallback, CallbackContext, Content,
+    LlmResponse, Tool,
 };
 use serde_json::Value;
 use std::path::PathBuf;
@@ -77,10 +77,7 @@ pub fn token_tracking_callback() -> AfterModelCallback {
 /// it was called with, and the response it produced.
 pub fn tool_auditing_callback() -> AfterToolCallbackFull {
     Box::new(
-        |_ctx: Arc<dyn CallbackContext>,
-         tool: Arc<dyn Tool>,
-         _args: Value,
-         response: Value| {
+        |_ctx: Arc<dyn CallbackContext>, tool: Arc<dyn Tool>, _args: Value, response: Value| {
             Box::pin(async move {
                 let tool_name = tool.name().to_string();
 

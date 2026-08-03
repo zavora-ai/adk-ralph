@@ -9,8 +9,8 @@
 //! - `output_schema` to force structured JSON response
 //! - `output_key` to store PRD in session state for downstream agents
 
-use crate::models::ModelConfig;
 use crate::model_factory::create_model_from_config;
+use crate::models::ModelConfig;
 use crate::{RalphError, Result};
 use adk_rust::agent::LlmAgentBuilder;
 use adk_rust::{Agent, Llm};
@@ -47,7 +47,6 @@ Match the complexity of your output to the user's request:
 - This should be a short, lowercase, kebab-case name suitable for a directory (e.g. "weather-cli", "todo-api")
 - Derive it naturally from the project name
 "#;
-
 
 /// Result of PRD generation, includes the document and the project directory.
 #[derive(Debug, Clone)]
@@ -229,20 +228,25 @@ impl PrdAgentBuilder {
         });
 
         // Build the LlmAgent with output_schema for structured response
-        // 0.5.0: use temperature() and max_output_tokens() builder methods
-        let agent = LlmAgentBuilder::new("prd-agent")
+        // Configure the model generation budget explicitly.
+        let mut agent_builder = LlmAgentBuilder::new("prd-agent")
             .description("Generates Product Requirements Document from project description")
             .model(model)
             .instruction(PRD_INSTRUCTION)
-            .temperature(self.model_config.temperature)
             .max_output_tokens(self.model_config.max_tokens as i32)
             .output_schema(prd_schema)
-            .output_key("prd") // Store output in session state
-            .build()
-            .map_err(|e| RalphError::Agent {
-                agent: "prd".to_string(),
-                message: e.to_string(),
-            })?;
+            .output_key("prd"); // Store output in session state
+
+        // OpenAI's current reasoning models reject the temperature parameter.
+        // Other providers continue to receive the configured sampling value.
+        if !self.model_config.provider.eq_ignore_ascii_case("openai") {
+            agent_builder = agent_builder.temperature(self.model_config.temperature);
+        }
+
+        let agent = agent_builder.build().map_err(|e| RalphError::Agent {
+            agent: "prd".to_string(),
+            message: e.to_string(),
+        })?;
 
         Ok(PrdAgent {
             agent: Arc::new(agent),
@@ -250,7 +254,6 @@ impl PrdAgentBuilder {
         })
     }
 }
-
 
 // Model creation delegated to crate::model_factory::create_model_from_config
 
@@ -289,7 +292,6 @@ mod tests {
     }
 }
 
-
 impl PrdAgent {
     /// Generate a PRD from a user prompt by running the agent.
     ///
@@ -299,9 +301,9 @@ impl PrdAgent {
     /// 3. Creates the project folder and writes the PRD inside it
     /// 4. Returns the parsed PRD document and project directory path
     pub async fn generate(&self, prompt: &str) -> Result<PrdResult> {
-        use adk_rust::{Content, Part};
         use adk_rust::runner::{Runner, RunnerConfig};
         use adk_rust::session::{CreateRequest, InMemorySessionService, SessionService};
+        use adk_rust::{Content, Part};
         use futures::StreamExt;
 
         // Create session service
@@ -338,20 +340,31 @@ impl PrdAgent {
             cache_capable: None,
             request_context: None,
             cancellation_token: None,
-        }).map_err(|e| RalphError::Agent {
+        })
+        .map_err(|e| RalphError::Agent {
             agent: "prd".to_string(),
             message: e.to_string(),
         })?;
 
-        // 0.5.0: Use Content builder
-        let user_content = Content::new("user")
-            .with_text(format!("Generate a PRD for the following project:\n\n{}", prompt));
+        // Build the typed user content for the request.
+        let user_content = Content::new("user").with_text(format!(
+            "Generate a PRD for the following project:\n\n{}",
+            prompt
+        ));
 
         // Run the agent and collect the response
         let mut stream = runner
             .run(
-                adk_rust::UserId::try_from("user").map_err(|e| RalphError::Agent { agent: "prd".to_string(), message: e.to_string() })?,
-                adk_rust::SessionId::try_from(session_id.as_str()).map_err(|e| RalphError::Agent { agent: "prd".to_string(), message: e.to_string() })?,
+                adk_rust::UserId::try_from("user").map_err(|e| RalphError::Agent {
+                    agent: "prd".to_string(),
+                    message: e.to_string(),
+                })?,
+                adk_rust::SessionId::try_from(session_id.as_str()).map_err(|e| {
+                    RalphError::Agent {
+                        agent: "prd".to_string(),
+                        message: e.to_string(),
+                    }
+                })?,
                 user_content,
             )
             .await
@@ -383,8 +396,13 @@ impl PrdAgent {
         }
 
         // Parse the JSON response
-        let prd_json: serde_json::Value = serde_json::from_str(&response_text)
-            .map_err(|e| RalphError::Prd(format!("Failed to parse PRD JSON: {} - Response: {}", e, &response_text[..response_text.len().min(500)])))?;
+        let prd_json: serde_json::Value = serde_json::from_str(&response_text).map_err(|e| {
+            RalphError::Prd(format!(
+                "Failed to parse PRD JSON: {} - Response: {}",
+                e,
+                &response_text[..response_text.len().min(500)]
+            ))
+        })?;
 
         // Convert JSON to PrdDocument
         let prd = json_to_prd_document(&prd_json)?;
@@ -400,7 +418,9 @@ impl PrdAgent {
         if project_dir.exists() {
             let mut counter = 2u32;
             loop {
-                let candidate = self.project_path.join(format!("{}-{}", folder_name, counter));
+                let candidate = self
+                    .project_path
+                    .join(format!("{}-{}", folder_name, counter));
                 if !candidate.exists() {
                     project_dir = candidate;
                     break;
@@ -409,8 +429,15 @@ impl PrdAgent {
             }
         }
 
-        std::fs::create_dir_all(&project_dir)
-            .map_err(|e| RalphError::Prd(format!("Failed to create project folder '{}': {}", project_dir.display(), e)))?;
+        std::fs::create_dir_all(&project_dir).map_err(|e| {
+            RalphError::Prd(format!(
+                "Failed to create project folder '{}': {}",
+                project_dir.display(),
+                e
+            ))
+        })?;
+
+        initialize_project_repository(&project_dir)?;
 
         // Write the PRD as markdown inside the project folder
         let prd_path = project_dir.join("prd.md");
@@ -422,6 +449,32 @@ impl PrdAgent {
     }
 }
 
+fn initialize_project_repository(project_dir: &std::path::Path) -> Result<()> {
+    if project_dir.join(".git").exists() {
+        return Ok(());
+    }
+
+    for args in [
+        vec!["init", "--quiet"],
+        vec!["config", "user.name", "Ralph Agent"],
+        vec!["config", "user.email", "ralph@localhost"],
+    ] {
+        let output = std::process::Command::new("git")
+            .args(&args)
+            .current_dir(project_dir)
+            .output()
+            .map_err(|error| RalphError::Prd(format!("Failed to start git: {error}")))?;
+        if !output.status.success() {
+            return Err(RalphError::Prd(format!(
+                "Failed to prepare project repository: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+    }
+
+    Ok(())
+}
+
 /// Convert JSON response to PrdDocument
 fn json_to_prd_document(json: &serde_json::Value) -> Result<crate::models::PrdDocument> {
     use crate::models::{AcceptanceCriterion, PrdDocument, UserStory};
@@ -431,10 +484,7 @@ fn json_to_prd_document(json: &serde_json::Value) -> Result<crate::models::PrdDo
         .unwrap_or("Untitled Project")
         .to_string();
 
-    let overview = json["overview"]
-        .as_str()
-        .unwrap_or("")
-        .to_string();
+    let overview = json["overview"].as_str().unwrap_or("").to_string();
 
     let user_stories: Vec<UserStory> = json["user_stories"]
         .as_array()
@@ -447,19 +497,17 @@ fn json_to_prd_document(json: &serde_json::Value) -> Result<crate::models::PrdDo
                         story["story"].as_str().unwrap_or(""),
                         story["priority"].as_i64().unwrap_or(3) as u32,
                     );
-                    
+
                     // Add acceptance criteria
                     if let Some(criteria) = story["acceptance_criteria"].as_array() {
                         for (i, crit) in criteria.iter().enumerate() {
                             if let Some(text) = crit.as_str() {
-                                us.acceptance_criteria.push(AcceptanceCriterion::new(
-                                    (i + 1).to_string(),
-                                    text,
-                                ));
+                                us.acceptance_criteria
+                                    .push(AcceptanceCriterion::new((i + 1).to_string(), text));
                             }
                         }
                     }
-                    
+
                     us
                 })
                 .collect()
