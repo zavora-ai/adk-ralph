@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.1.0] - 2026-12-06
+
+### Added
+
+- **Provider choice** — `--provider` and `--model` flags, and `RALPH_PROVIDER` and `RALPH_MODEL`, select the provider and model for all three agents. Without them Ralph uses the provider whose API key is set (Anthropic, OpenAI, Gemini, DeepSeek, Groq, OpenRouter, in that order), else `anthropic`.
+- **Default models per provider** — a planning and an implementation model for `anthropic`, `openai`, `gemini`, `deepseek`, `groq`, `ollama` and `openrouter` (`default_models`, `AgentModelConfig::for_provider`).
+
+### Changed
+
+- **No Google default** — the built-in default moves from Gemini to `anthropic` with `claude-sonnet-5-5`.
+- **Gemini models** — defaults are `gemini-4-carbon` and `gemini-4-hydrogen`; the deprecated `gemini-3.1-pro-preview` and `gemini-3.7-flash` are gone. Temperature is not sent to Gemini, whose current models reject it.
+- **Per-agent provider** — an agent moved to another provider without a model takes that provider's default model.
+
 ## [3.0.0] - 2026-12-06
 
 ### Upgraded to ADK-Rust 3.0
