@@ -419,9 +419,7 @@ impl ArchitectAgentBuilder {
             .output_schema(architect_schema)
             .output_key("architect_output"); // Store output in session state
 
-        // OpenAI's current reasoning models reject the temperature parameter.
-        // Other providers continue to receive the configured sampling value.
-        if !self.model_config.provider.eq_ignore_ascii_case("openai") {
+        if self.model_config.sends_temperature() {
             agent_builder = agent_builder.temperature(self.model_config.temperature);
         }
 
@@ -541,14 +539,14 @@ impl ArchitectAgent {
             })?;
 
         // Collect all text from the response
-        let mut response_text = String::new();
+        let mut response_text = super::ResponseText::default();
         while let Some(result) = stream.next().await {
             match result {
                 Ok(event) => {
                     if let Some(content) = &event.llm_response.content {
                         for part in &content.parts {
                             if let Part::Text { text } = part {
-                                response_text.push_str(text);
+                                response_text.push(text, event.llm_response.partial);
                             }
                         }
                     }
@@ -561,6 +559,8 @@ impl ArchitectAgent {
                 }
             }
         }
+
+        let response_text = response_text.finish();
 
         // Parse the JSON response
         let architect_json: serde_json::Value =

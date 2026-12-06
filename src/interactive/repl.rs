@@ -583,6 +583,8 @@ impl InteractiveRepl {
             Ok(mut stream) => {
                 let mut response_text = String::new();
                 let mut first_chunk = true;
+                // A streaming provider repeats the whole answer in its complete event.
+                let mut streamed_chunks = false;
                 
                 // Stream response incrementally
                 while let Some(event_result) = stream.next().await {
@@ -591,6 +593,11 @@ impl InteractiveRepl {
                             if let Some(ref content) = event.llm_response.content {
                                 for part in &content.parts {
                                     if let Part::Text { text } = part {
+                                        if event.llm_response.partial {
+                                            streamed_chunks = true;
+                                        } else if std::mem::take(&mut streamed_chunks) {
+                                            continue;
+                                        }
                                         // Print header on first chunk
                                         if first_chunk && !text.is_empty() {
                                             println!();

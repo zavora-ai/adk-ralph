@@ -193,6 +193,14 @@ impl ModelConfig {
         }
     }
 
+    /// Whether the configured temperature is sent to the provider.
+    ///
+    /// OpenAI's reasoning models and Claude 4.7 and later reject sampling parameters,
+    /// so neither provider receives one.
+    pub fn sends_temperature(&self) -> bool {
+        !matches!(self.provider.to_lowercase().as_str(), "openai" | "anthropic")
+    }
+
     /// Enable thinking mode.
     pub fn with_thinking(mut self) -> Self {
         self.thinking_enabled = true;
