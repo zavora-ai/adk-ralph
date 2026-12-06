@@ -301,7 +301,7 @@ impl PrdAgent {
     /// 3. Creates the project folder and writes the PRD inside it
     /// 4. Returns the parsed PRD document and project directory path
     pub async fn generate(&self, prompt: &str) -> Result<PrdResult> {
-        use adk_rust::runner::{Runner, RunnerConfig};
+        use adk_rust::runner::Runner;
         use adk_rust::session::{CreateRequest, InMemorySessionService, SessionService};
         use adk_rust::{Content, Part};
         use futures::StreamExt;
@@ -325,22 +325,11 @@ impl PrdAgent {
             })?;
 
         // Create runner
-        let runner = Runner::new(RunnerConfig {
-            app_name: "ralph-prd".to_string(),
-            agent: self.agent.clone(),
-            session_service,
-            artifact_service: None,
-            memory_service: None,
-            plugin_manager: None,
-            compaction_config: None,
-            intra_compaction_config: None,
-            intra_compaction_summarizer: None,
-            run_config: None,
-            context_cache_config: None,
-            cache_capable: None,
-            request_context: None,
-            cancellation_token: None,
-        })
+        let runner = Runner::builder()
+            .app_name("ralph-prd")
+            .agent(self.agent.clone())
+            .session_service(session_service)
+            .build()
         .map_err(|e| RalphError::Agent {
             agent: "prd".to_string(),
             message: e.to_string(),

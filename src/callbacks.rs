@@ -1,6 +1,6 @@
 //! ADK Callbacks for Ralph agents.
 //!
-//! This module provides callback factories that integrate with ADK-Rust v2
+//! This module provides callback factories that integrate with ADK-Rust 3.0
 //! callback system for:
 //! - **Token tracking** — captures UsageMetadata from LLM responses
 //! - **Tool auditing** — logs every tool invocation with timing

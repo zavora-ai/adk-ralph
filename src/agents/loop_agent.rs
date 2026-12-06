@@ -341,7 +341,7 @@ impl RalphLoopAgentBuilder {
             inst
         });
 
-        // Build the inner LlmAgent with all tools, resilience, and v2 callbacks
+        // Build the inner LlmAgent with all tools, resilience, and callbacks
         let mut llm_builder = LlmAgentBuilder::new("ralph-worker")
             .description("Implements tasks autonomously using available tools")
             .instruction(instruction)
@@ -358,11 +358,11 @@ impl RalphLoopAgentBuilder {
             .default_retry_budget(adk_rust::RetryBudget::new(2, Duration::from_millis(500)))
             // Resilience: disable a tool after 5 consecutive failures
             .circuit_breaker_threshold(5)
-            // v2 callback: track token usage from every LLM response
+            // Callback: track token usage from every LLM response
             .after_model_callback(crate::callbacks::token_tracking_callback())
-            // v2 callback: audit tool executions (log success/failure)
+            // Callback: audit tool executions (log success/failure)
             .after_tool_callback_full(crate::callbacks::tool_auditing_callback())
-            // v2 guardrail: block file operations that escape project root
+            // Guardrail: block file operations that escape project root
             .before_tool_callback(crate::callbacks::path_guardrail_callback(
                 self.project_path.clone(),
             ));
@@ -478,7 +478,7 @@ impl RalphLoopAgent {
     ///
     /// Output verbosity is controlled by the `debug_level` config setting.
     pub async fn run(&self) -> Result<CompletionStatus> {
-        use adk_rust::runner::{Runner, RunnerConfig};
+        use adk_rust::runner::Runner;
         use adk_rust::session::{CreateRequest, InMemorySessionService, SessionService};
         use adk_rust::{Content, Part};
         use futures::StreamExt;
@@ -529,13 +529,10 @@ impl RalphLoopAgent {
             }
         });
 
-        // v2 intra-compaction keeps long loop invocations within their context budget.
-        // This prevents context overflow when the loop agent processes many tasks in one turn
-        let intra_compaction_config = Some(adk_rust::IntraCompactionConfig {
-            token_threshold: 50_000, // Trigger compaction after ~50k tokens within one invocation
-            overlap_event_count: 8,  // Keep 8 most recent events for continuity
-            chars_per_token: 4,      // Standard chars-per-token ratio
-        });
+        // Intra-compaction keeps a long loop invocation inside the model's context window;
+        // the threshold follows the window of whichever model is configured.
+        let intra_compaction_config =
+            adk_rust::IntraCompactionConfig { overlap_event_count: 8, ..Default::default() };
 
         let intra_compaction_summarizer = self.summarizer_model.as_ref().map(|model| {
             let summarizer = LlmEventSummarizer::new(model.clone());
@@ -543,22 +540,19 @@ impl RalphLoopAgent {
         });
 
         // Create runner with the loop agent
-        let runner = Runner::new(RunnerConfig {
-            app_name: "ralph".to_string(),
-            agent: self.agent.clone(),
-            session_service,
-            artifact_service: None,
-            memory_service: None,
-            plugin_manager: None,
-            compaction_config,
-            intra_compaction_config,
-            intra_compaction_summarizer,
-            run_config: None,
-            context_cache_config: None,
-            cache_capable: None,
-            request_context: None,
-            cancellation_token: None,
-        })
+        let mut runner = Runner::builder()
+            .app_name("ralph")
+            .agent(self.agent.clone())
+            .session_service(session_service)
+            .intra_compaction_config(intra_compaction_config);
+        if let Some(config) = compaction_config {
+            runner = runner.compaction_config(config);
+        }
+        if let Some(summarizer) = intra_compaction_summarizer {
+            runner = runner.intra_compaction_summarizer(summarizer);
+        }
+        let runner = runner
+            .build()
         .map_err(|e| RalphError::Agent {
             agent: "ralph-loop".to_string(),
             message: format!("Failed to create runner: {}", e),

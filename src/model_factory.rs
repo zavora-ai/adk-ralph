@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 /// Create an LLM model from a [`ModelConfig`].
 ///
-/// Supports all ADK-Rust v2 providers:
+/// Supports these ADK-Rust 3.0 providers:
 /// gemini, openai, openrouter, anthropic, deepseek, groq, ollama,
 /// fireworks, together, mistral, perplexity, cerebras, sambanova,
 /// bedrock, azure-ai.
@@ -62,9 +62,15 @@ pub async fn create_model_from_config(config: &ModelConfig) -> Result<Arc<dyn Ll
         "anthropic" => {
             use adk_rust::model::anthropic::{AnthropicClient, AnthropicConfig};
             let api_key = env_required("ANTHROPIC_API_KEY")?;
-            let mut cfg = AnthropicConfig::new(&api_key, &config.model_name);
+            let mut cfg = AnthropicConfig::new(&api_key, &config.model_name)
+                .with_max_tokens(config.max_tokens as u32);
             if config.thinking_enabled {
-                cfg = cfg.with_thinking(config.max_tokens as u32);
+                // Claude 4.6 and later reject a thinking token budget. Adaptive thinking
+                // counts towards `max_tokens`, so the answer keeps room after it.
+                use adk_rust::model::anthropic::ThinkingMode;
+                cfg = cfg
+                    .with_thinking_mode(ThinkingMode::Adaptive)
+                    .with_max_tokens((config.max_tokens as u32).max(16_000));
             }
             Arc::new(AnthropicClient::new(cfg).map_err(|e| RalphError::Model {
                 provider: "anthropic".into(),

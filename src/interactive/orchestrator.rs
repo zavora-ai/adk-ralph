@@ -184,7 +184,7 @@ impl Default for OrchestratorAgentBuilder {
     fn default() -> Self {
         Self {
             model: None,
-            model_config: ModelConfig::new("gemini", "gemini-2.5-flash-preview-05-20"),
+            model_config: ModelConfig::new("gemini", "gemini-3.7-flash"),
             project_path: PathBuf::from("."),
             config: None,
             max_iterations: 50,
@@ -240,7 +240,7 @@ impl OrchestratorAgentBuilder {
         // Create all tools
         let tools = create_tools(&project_path, self.config.clone())?;
 
-        // Build the LlmAgent with all tools, resilience, and v2 callbacks
+        // Build the LlmAgent with all tools, resilience, and callbacks
         let mut builder = LlmAgentBuilder::new("orchestrator-agent")
             .description("Intelligent orchestrator that routes user requests to appropriate tools")
             .model(model)
@@ -252,11 +252,11 @@ impl OrchestratorAgentBuilder {
             .default_retry_budget(adk_rust::RetryBudget::new(2, Duration::from_millis(500)))
             // Resilience: disable a tool after 5 consecutive failures
             .circuit_breaker_threshold(5)
-            // v2 callback: track token usage from every LLM response
+            // Callback: track token usage from every LLM response
             .after_model_callback(crate::callbacks::token_tracking_callback())
-            // v2 callback: audit tool executions
+            // Callback: audit tool executions
             .after_tool_callback_full(crate::callbacks::tool_auditing_callback())
-            // v2 guardrail: block file operations that escape project root
+            // Guardrail: block file operations that escape project root
             .before_tool_callback(crate::callbacks::path_guardrail_callback(
                 project_path.clone(),
             ));

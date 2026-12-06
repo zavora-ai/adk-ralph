@@ -219,7 +219,7 @@ impl Default for ArchitectAgentBuilder {
     fn default() -> Self {
         Self {
             model: None,
-            model_config: ModelConfig::new("gemini", "gemini-3-pro-preview"),
+            model_config: ModelConfig::new("gemini", "gemini-3.1-pro-preview"),
             prd_path: PathBuf::from("prd.md"),
             design_path: PathBuf::from("design.md"),
             tasks_path: PathBuf::from("tasks.json"),
@@ -474,7 +474,7 @@ impl ArchitectAgent {
     pub async fn generate(
         &self,
     ) -> Result<(crate::models::DesignDocument, crate::models::TaskList)> {
-        use adk_rust::runner::{Runner, RunnerConfig};
+        use adk_rust::runner::Runner;
         use adk_rust::session::{CreateRequest, InMemorySessionService, SessionService};
         use adk_rust::{Content, Part};
         use futures::StreamExt;
@@ -503,22 +503,11 @@ impl ArchitectAgent {
             })?;
 
         // Create runner
-        let runner = Runner::new(RunnerConfig {
-            app_name: "ralph-architect".to_string(),
-            agent: self.agent.clone(),
-            session_service,
-            artifact_service: None,
-            memory_service: None,
-            plugin_manager: None,
-            compaction_config: None,
-            intra_compaction_config: None,
-            intra_compaction_summarizer: None,
-            run_config: None,
-            context_cache_config: None,
-            cache_capable: None,
-            request_context: None,
-            cancellation_token: None,
-        })
+        let runner = Runner::builder()
+            .app_name("ralph-architect")
+            .agent(self.agent.clone())
+            .session_service(session_service)
+            .build()
         .map_err(|e| RalphError::Agent {
             agent: "architect".to_string(),
             message: e.to_string(),

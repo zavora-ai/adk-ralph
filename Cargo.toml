@@ -1,6 +1,6 @@
 [package]
 name = "adk-ralph"
-version = "2.0.0"
+version = "3.0.0"
 edition = "2024"
 rust-version = "1.95"
 license = "Apache-2.0"
@@ -18,12 +18,11 @@ name = "ralph"
 path = "src/main.rs"
 
 [dependencies]
-# ADK-Rust v2 umbrella crate. The local path keeps this repository aligned with
-# the v2 workspace during development; the version is ready for crates.io.
-adk-rust = { path = "../../adk-rust/adk-rust", version = "2.0.0", features = [
+# ADK-Rust 3.0 umbrella crate from crates.io: the "standard" tier plus the extra providers.
+# Fireworks, Together, Mistral, Perplexity, Cerebras and SambaNova use the OpenAI-compatible client.
+adk-rust = { version = "3.0.0", features = [
     "standard",
     "deepseek", "groq", "ollama",
-    "fireworks", "together", "mistral", "perplexity", "cerebras", "sambanova",
     "bedrock", "azure-ai", "openrouter",
     "mcp", "telemetry-otlp",
 ] }
