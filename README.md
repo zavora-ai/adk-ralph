@@ -28,14 +28,14 @@ flowchart TB
     end
 
     subgraph "Phase 1: Requirements"
-        PA[PRD Agent<br/>gemini-3.1-pro-preview]
+        PA[PRD Agent<br/>planning model]
         PRD[prd.md]
         UP --> PA
         PA --> PRD
     end
 
     subgraph "Phase 2: Architecture"
-        AA[Architect Agent<br/>gemini-3.1-pro-preview]
+        AA[Architect Agent<br/>planning model]
         DES[design.md]
         TSK[tasks.json]
         PRD --> AA
@@ -44,7 +44,7 @@ flowchart TB
     end
 
     subgraph "Phase 3: Implementation"
-        RL[Ralph Loop Agent<br/>gemini-3.7-flash]
+        RL[Ralph Loop Agent<br/>implementation model]
         PROG[progress.json]
         CODE[Source Files]
         TEST[Test Files]
@@ -74,13 +74,31 @@ flowchart TB
 | 2. Design | Architect Agent | `prd.md` | `design.md`, `tasks.json` | Create architecture and task breakdown |
 | 3. Implementation | Ralph Loop Agent | `design.md`, `tasks.json`, `progress.json` | Source code, tests, commits | Iteratively implement all tasks |
 
-### Default Agent Model Strategy
+### Provider and Model Selection
 
-| Agent | Default Provider | Default Model | Thinking | Purpose |
-|-------|-----------------|---------------|----------|---------|
-| PRD Agent | Gemini | `gemini-3.1-pro-preview` | Configurable | Deep requirements analysis |
-| Architect Agent | Gemini | `gemini-3.1-pro-preview` | Configurable | Complex design decisions |
-| Ralph Loop Agent | Gemini | `gemini-3.7-flash` | Disabled | Fast implementation iterations |
+Ralph runs on one provider that you choose. Nothing is tied to a particular vendor.
+
+| Order | Source | Example |
+|-------|--------|---------|
+| 1 | `--provider` and `--model` flags | `ralph --provider openai "Create a REST API"` |
+| 2 | `RALPH_PROVIDER` and `RALPH_MODEL` | `RALPH_PROVIDER=gemini` |
+| 3 | The first API key found, in this order: Anthropic, OpenAI, Gemini, DeepSeek, Groq, OpenRouter | `ANTHROPIC_API_KEY=...` |
+| 4 | `anthropic`, when nothing above is set | |
+
+Each provider has a planning model (PRD and Architect agents) and an implementation model (loop agent):
+
+| Provider | Planning model | Implementation model |
+|----------|----------------|----------------------|
+| `anthropic` | `claude-sonnet-5-5` | `claude-sonnet-5-5` |
+| `openai` | `gpt-6.1-sol` | `gpt-5.6-terra` |
+| `gemini` | `gemini-4-carbon` | `gemini-4-hydrogen` |
+| `deepseek` | `deepseek-flash` | `deepseek-flash` |
+| `groq` | `openai/gpt-oss-120b` | `openai/gpt-oss-120b` |
+| `ollama` | `qwen3.5` | `qwen3.5` |
+| `openrouter` | `qwen/qwen3.7-max` | `qwen/qwen3.7-max` |
+| `fireworks`, `together`, `mistral`, `perplexity`, `cerebras`, `sambanova`, `bedrock`, `azure-ai` | name one with `--model` or `RALPH_MODEL` | |
+
+`--model` or `RALPH_MODEL` runs all three agents on one model. The per-agent variables below override a single agent.
 
 > **ADK-Rust 3.0:** Every phase uses the shared typed agent contract, streamed events, tool policies, retry and cancellation controls, and context compaction for long-running loops.
 
@@ -137,13 +155,9 @@ cargo build --release
 # 1. Copy the example configuration
 cp .env.example .env
 
-# 2. Set your API key (pick your provider)
-# For Gemini (default):
-export GOOGLE_API_KEY=your-key
-# Or Anthropic:
+# 2. Set the API key of the provider you use; Ralph selects that provider
 export ANTHROPIC_API_KEY=your-key
-# Or OpenAI:
-export OPENAI_API_KEY=your-key
+# or OPENAI_API_KEY, GOOGLE_API_KEY, DEEPSEEK_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY
 
 # 3. Run Ralph with a project idea
 cargo run -- "Create a CLI calculator in Rust"
@@ -186,7 +200,7 @@ Set at least one API key based on your chosen provider:
 
 | Variable | Description |
 |----------|-------------|
-| `GOOGLE_API_KEY` | Google Gemini API key (default provider) |
+| `GOOGLE_API_KEY` | Google Gemini API key |
 | `ANTHROPIC_API_KEY` | Anthropic API key for Claude models |
 | `OPENAI_API_KEY` | OpenAI API key for GPT models |
 | `DEEPSEEK_API_KEY` | DeepSeek API key |
@@ -200,33 +214,22 @@ Set at least one API key based on your chosen provider:
 | `AZURE_AI_API_KEY` | Azure AI Inference API key |
 | `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` | Amazon Bedrock (IAM credentials) |
 
-### Per-Agent Model Configuration
-
-Each agent can use a different model and provider:
+### Model Configuration
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `RALPH_PRD_PROVIDER` | `gemini` | Provider for PRD Agent |
-| `RALPH_PRD_MODEL` | `gemini-3.1-pro-preview` | Model for PRD Agent |
-| `RALPH_PRD_THINKING` | `false` | Enable thinking mode |
-| `RALPH_ARCHITECT_PROVIDER` | `gemini` | Provider for Architect Agent |
-| `RALPH_ARCHITECT_MODEL` | `gemini-3.1-pro-preview` | Model for Architect Agent |
-| `RALPH_ARCHITECT_THINKING` | `false` | Enable thinking mode |
-| `RALPH_LOOP_PROVIDER` | `gemini` | Provider for Ralph Loop Agent |
-| `RALPH_LOOP_MODEL` | `gemini-3.7-flash` | Model for Ralph Loop Agent |
-| `RALPH_LOOP_THINKING` | `false` | Enable thinking mode |
+| `RALPH_PROVIDER` | detected from the API key that is set | Provider for every agent |
+| `RALPH_MODEL` | the provider's default models | One model for every agent |
+| `RALPH_PRD_PROVIDER`, `RALPH_PRD_MODEL` | from the two above | PRD Agent only |
+| `RALPH_ARCHITECT_PROVIDER`, `RALPH_ARCHITECT_MODEL` | from the two above | Architect Agent only |
+| `RALPH_LOOP_PROVIDER`, `RALPH_LOOP_MODEL` | from the two above | Ralph Loop Agent only |
+| `RALPH_PRD_THINKING`, `RALPH_ARCHITECT_THINKING`, `RALPH_LOOP_THINKING` | `false` | Enable thinking mode for that agent |
 
-**Supported Providers**: `gemini`, `openai`, `anthropic`, `deepseek`, `groq`, `ollama`, `fireworks`, `together`, `mistral`, `perplexity`, `cerebras`, `sambanova`, `bedrock`, `azure-ai`
+An agent moved to another provider without a model takes that provider's default model.
 
-### Current Model Names (Apr 2026)
+**Supported Providers**: `anthropic`, `openai`, `gemini`, `openrouter`, `deepseek`, `groq`, `ollama`, `fireworks`, `together`, `mistral`, `perplexity`, `cerebras`, `sambanova`, `bedrock`, `azure-ai`
 
-| Provider | Models |
-|----------|--------|
-| Gemini | `gemini-3.1-pro-preview`, `gemini-3.7-flash`, `gemini-3.5-flash-lite` |
-| Anthropic | `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` |
-| OpenAI | `gpt-5.2`, `gpt-5.1`, `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-4.1`, `o3`, `o4-mini` |
-| DeepSeek | `deepseek-r1-0528`, `deepseek-r1`, `deepseek-v3.1`, `deepseek-chat` |
-| Groq | `llama-4-scout`, `llama-3.1-70b-versatile`, `llama-3.1-8b-instant` |
+Current Gemini models: `gemini-4-carbon`, `gemini-4-argon`, `gemini-4-neon`, `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.5-flash-lite`.
 
 ### Execution Settings
 
@@ -260,11 +263,19 @@ All paths are relative to `RALPH_PROJECT_PATH`:
 
 ### Example Configurations
 
-#### Minimal (Gemini — default)
+#### Minimal
+
+```bash
+export ANTHROPIC_API_KEY=your-key
+cargo run -- "Create a REST API in Rust"
+```
+
+#### Choosing a provider
 
 ```bash
 export GOOGLE_API_KEY=your-key
-cargo run -- "Create a REST API in Rust"
+cargo run -- --provider gemini "Create a REST API in Rust"
+cargo run -- --provider gemini --model gemini-3.8-flash "Create a REST API in Rust"
 ```
 
 #### Anthropic with Thinking
@@ -335,13 +346,13 @@ use adk_ralph::{RalphConfig, AgentModelConfig, ModelConfig};
 
 let config = RalphConfig::builder()
     .agents(AgentModelConfig {
-        prd_model: ModelConfig::new("gemini", "gemini-3.1-pro-preview")
+        prd_model: ModelConfig::new("anthropic", "claude-opus-5-5")
             .with_thinking()
             .with_max_tokens(8192),
-        architect_model: ModelConfig::new("gemini", "gemini-3.1-pro-preview")
+        architect_model: ModelConfig::new("anthropic", "claude-opus-5-5")
             .with_thinking()
             .with_max_tokens(8192),
-        ralph_model: ModelConfig::new("gemini", "gemini-3.7-flash")
+        ralph_model: ModelConfig::new("anthropic", "claude-sonnet-5-5")
             .with_max_tokens(4096),
     })
     .max_iterations(100)

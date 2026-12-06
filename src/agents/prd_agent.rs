@@ -122,7 +122,7 @@ impl Default for PrdAgentBuilder {
     fn default() -> Self {
         Self {
             model: None,
-            model_config: ModelConfig::new("gemini", "gemini-3.1-pro-preview"),
+            model_config: ModelConfig::default(),
             output_path: PathBuf::from("prd.md"),
             project_path: PathBuf::from("."),
         }
@@ -263,7 +263,7 @@ mod tests {
     fn test_prd_agent_builder_defaults() {
         let builder = PrdAgentBuilder::default();
         assert!(builder.model.is_none());
-        assert_eq!(builder.model_config.provider, "gemini");
+        assert_eq!(builder.model_config, ModelConfig::default());
         assert_eq!(builder.output_path, PathBuf::from("prd.md"));
         assert_eq!(builder.project_path, PathBuf::from("."));
     }

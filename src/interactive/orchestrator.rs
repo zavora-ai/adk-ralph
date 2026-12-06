@@ -184,7 +184,7 @@ impl Default for OrchestratorAgentBuilder {
     fn default() -> Self {
         Self {
             model: None,
-            model_config: ModelConfig::new("gemini", "gemini-3.7-flash"),
+            model_config: ModelConfig::default(),
             project_path: PathBuf::from("."),
             config: None,
             max_iterations: 50,
@@ -355,7 +355,7 @@ mod tests {
     fn test_orchestrator_builder_defaults() {
         let builder = OrchestratorAgentBuilder::default();
         assert!(builder.model.is_none());
-        assert_eq!(builder.model_config.provider, "gemini");
+        assert_eq!(builder.model_config, ModelConfig::default());
         assert_eq!(builder.project_path, PathBuf::from("."));
         assert_eq!(builder.max_iterations, 50);
     }

@@ -219,7 +219,7 @@ impl Default for ArchitectAgentBuilder {
     fn default() -> Self {
         Self {
             model: None,
-            model_config: ModelConfig::new("gemini", "gemini-3.1-pro-preview"),
+            model_config: ModelConfig::default(),
             prd_path: PathBuf::from("prd.md"),
             design_path: PathBuf::from("design.md"),
             tasks_path: PathBuf::from("tasks.json"),
@@ -445,7 +445,7 @@ mod tests {
     fn test_architect_agent_builder_defaults() {
         let builder = ArchitectAgentBuilder::default();
         assert!(builder.model.is_none());
-        assert_eq!(builder.model_config.provider, "gemini");
+        assert_eq!(builder.model_config, ModelConfig::default());
         assert_eq!(builder.prd_path, PathBuf::from("prd.md"));
         assert_eq!(builder.design_path, PathBuf::from("design.md"));
         assert_eq!(builder.tasks_path, PathBuf::from("tasks.json"));

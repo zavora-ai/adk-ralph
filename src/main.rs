@@ -37,6 +37,14 @@ struct Cli {
     #[arg(short = 'p', long, global = true)]
     project_path: Option<String>,
 
+    /// Model provider for every agent (overrides RALPH_PROVIDER and the per-agent settings)
+    #[arg(long, global = true)]
+    provider: Option<String>,
+
+    /// Model for every agent (overrides RALPH_MODEL and the per-agent settings)
+    #[arg(long, global = true)]
+    model: Option<String>,
+
     /// Project description (when no subcommand is used)
     #[arg(trailing_var_arg = true)]
     prompt: Vec<String>,
@@ -371,10 +379,13 @@ async fn main() -> Result<()> {
             eprintln!("  {}", format!("{}/.env", cwd).yellow());
             eprintln!();
             eprintln!("With contents:");
-            eprintln!("  # Required: API key for your provider");
-            eprintln!("  GOOGLE_API_KEY=your-api-key");
-            eprintln!("  # or ANTHROPIC_API_KEY=your-api-key");
-            eprintln!("  # or OPENAI_API_KEY=your-api-key");
+            eprintln!("  # Required: the API key of the provider you use");
+            eprintln!("  ANTHROPIC_API_KEY=your-api-key");
+            eprintln!("  # or OPENAI_API_KEY, GOOGLE_API_KEY, DEEPSEEK_API_KEY, GROQ_API_KEY, OPENROUTER_API_KEY");
+            eprintln!();
+            eprintln!("  # Optional: choose the provider and model instead of detecting them");
+            eprintln!("  RALPH_PROVIDER=anthropic");
+            eprintln!("  RALPH_MODEL=claude-sonnet-5-5");
             eprintln!();
             eprintln!("  # Optional: customize project output location");
             eprintln!("  RALPH_PROJECT_PATH=/path/to/project");
@@ -390,6 +401,19 @@ async fn main() -> Result<()> {
     }
     if let Some(ref path) = cli.project_path {
         config.project_path = path.clone();
+    }
+    if cli.provider.is_some() || cli.model.is_some() {
+        let provider = cli
+            .provider
+            .clone()
+            .unwrap_or_else(|| config.agents.prd_model.provider.clone());
+        config.agents = match adk_ralph::AgentModelConfig::for_provider(&provider, cli.model.as_deref()) {
+            Ok(agents) => agents,
+            Err(e) => {
+                eprintln!("{}: {}", "Configuration Error".red().bold(), e);
+                std::process::exit(1);
+            }
+        };
     }
 
     // Initialize telemetry

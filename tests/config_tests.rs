@@ -8,7 +8,7 @@ use adk_ralph::{
 #[test]
 fn test_model_config_defaults() {
     let config = ModelConfig::default();
-    assert_eq!(config.provider, "gemini");
+    assert_eq!(config.provider, "anthropic");
     assert!(!config.thinking_enabled);
     assert_eq!(config.max_tokens, 4096);
 }
@@ -55,9 +55,9 @@ fn test_agent_model_config_defaults() {
     let config = AgentModelConfig::default();
 
     // All agents should use Gemini by default
-    assert_eq!(config.prd_model.provider, "gemini");
-    assert_eq!(config.architect_model.provider, "gemini");
-    assert_eq!(config.ralph_model.provider, "gemini");
+    assert_eq!(config.prd_model.provider, "anthropic");
+    assert_eq!(config.architect_model.provider, "anthropic");
+    assert_eq!(config.ralph_model.provider, "anthropic");
 }
 
 #[test]

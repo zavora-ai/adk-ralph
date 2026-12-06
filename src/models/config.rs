@@ -17,6 +17,42 @@ use std::env;
 use std::path::Path;
 use std::str::FromStr;
 
+/// The provider every agent uses when none is chosen and no provider key is found.
+pub const DEFAULT_PROVIDER: &str = "anthropic";
+
+/// Providers Ralph selects by itself, in order, when their API key is in the environment.
+const PROVIDER_KEYS: &[(&str, &[&str])] = &[
+    ("anthropic", &["ANTHROPIC_API_KEY"]),
+    ("openai", &["OPENAI_API_KEY"]),
+    ("gemini", &["GOOGLE_API_KEY", "GEMINI_API_KEY"]),
+    ("deepseek", &["DEEPSEEK_API_KEY"]),
+    ("groq", &["GROQ_API_KEY"]),
+    ("openrouter", &["OPENROUTER_API_KEY"]),
+];
+
+/// The default models of a provider: the one that plans (PRD and Architect agents) and the
+/// one that implements (loop agent). `None` for a provider whose model must be named.
+pub fn default_models(provider: &str) -> Option<(&'static str, &'static str)> {
+    match provider.to_lowercase().as_str() {
+        "anthropic" => Some(("claude-sonnet-5-5", "claude-sonnet-5-5")),
+        "openai" => Some(("gpt-6.1-sol", "gpt-5.6-terra")),
+        "gemini" => Some(("gemini-4-carbon", "gemini-4-hydrogen")),
+        "deepseek" => Some(("deepseek-flash", "deepseek-flash")),
+        "groq" => Some(("openai/gpt-oss-120b", "openai/gpt-oss-120b")),
+        "ollama" => Some(("qwen3.5", "qwen3.5")),
+        "openrouter" => Some(("qwen/qwen3.7-max", "qwen/qwen3.7-max")),
+        _ => None,
+    }
+}
+
+/// The first provider in [`PROVIDER_KEYS`] order whose API key `has_key` reports as set.
+pub fn detect_provider(has_key: impl Fn(&str) -> bool) -> Option<&'static str> {
+    PROVIDER_KEYS
+        .iter()
+        .find(|(_, keys)| keys.iter().any(|key| has_key(key)))
+        .map(|(provider, _)| *provider)
+}
+
 /// Supported model providers.
 pub const SUPPORTED_PROVIDERS: &[&str] = &[
     "gemini", "openai", "openrouter", "anthropic", "deepseek", "groq", "ollama",
@@ -150,7 +186,7 @@ impl std::error::Error for ValidationError {}
 pub struct ModelConfig {
     /// Model provider (see [`SUPPORTED_PROVIDERS`] for valid values)
     pub provider: String,
-    /// Specific model name (e.g., "claude-opus-4-5", "gpt-4o")
+    /// Specific model name (e.g., "claude-sonnet-5-5", "gpt-6.1-sol")
     pub model_name: String,
     /// Whether thinking/reasoning mode is enabled
     #[serde(default)]
@@ -174,8 +210,8 @@ fn default_temperature() -> f32 {
 impl Default for ModelConfig {
     fn default() -> Self {
         Self {
-            provider: "gemini".to_string(),
-            model_name: "gemini-3.7-flash".to_string(),
+            provider: DEFAULT_PROVIDER.to_string(),
+            model_name: "claude-sonnet-5-5".to_string(),
             thinking_enabled: false,
             max_tokens: default_max_tokens(),
             temperature: default_temperature(),
@@ -195,10 +231,10 @@ impl ModelConfig {
 
     /// Whether the configured temperature is sent to the provider.
     ///
-    /// OpenAI's reasoning models and Claude 4.7 and later reject sampling parameters,
-    /// so neither provider receives one.
+    /// OpenAI's reasoning models, Claude 4.7 and later, Gemini 4 and the current Gemini
+    /// Flash models reject sampling parameters, so none of those providers receives one.
     pub fn sends_temperature(&self) -> bool {
-        !matches!(self.provider.to_lowercase().as_str(), "openai" | "anthropic")
+        !matches!(self.provider.to_lowercase().as_str(), "openai" | "anthropic" | "gemini")
     }
 
     /// Enable thinking mode.
@@ -245,7 +281,7 @@ impl ModelConfig {
         // Validate model name
         if self.model_name.is_empty() {
             return Err(ValidationError::new("model_name", "Model name cannot be empty")
-                .with_suggestion("Specify a valid model name like 'claude-sonnet-4-20250514' or 'gpt-4o'"));
+                .with_suggestion("Name a model with --model, RALPH_MODEL or the agent's RALPH_<AGENT>_MODEL, such as 'claude-sonnet-5-5'"));
         }
 
         // Check for obviously invalid model names (basic sanity check)
@@ -315,65 +351,104 @@ pub struct AgentModelConfig {
 
 impl Default for AgentModelConfig {
     fn default() -> Self {
+        let (planner, implementer) =
+            default_models(DEFAULT_PROVIDER).expect("the default provider has default models");
         Self {
-            // PRD Agent: Use Gemini 3.1 Pro for requirements generation
-            prd_model: ModelConfig::new("gemini", "gemini-3.1-pro-preview"),
-            // Architect Agent: Use Gemini 3 Pro for design decisions
-            architect_model: ModelConfig::new("gemini", "gemini-3.1-pro-preview"),
-            // Ralph Loop Agent: Use Gemini 2.5 Flash for implementation
-            // Note: Gemini 3 models require thought_signature support for tool calls,
-            // which adk-rust v0.3.2 does not yet handle. Use 2.5 Flash until upstream support lands.
-            ralph_model: ModelConfig::new("gemini", "gemini-3.7-flash"),
+            prd_model: ModelConfig::new(DEFAULT_PROVIDER, planner),
+            architect_model: ModelConfig::new(DEFAULT_PROVIDER, planner),
+            ralph_model: ModelConfig::new(DEFAULT_PROVIDER, implementer),
         }
     }
 }
 
 impl AgentModelConfig {
+    /// All three agents on one provider.
+    ///
+    /// `model` runs every agent when given; otherwise the provider's default models do.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`ValidationError`] when the provider is not supported, or has no default
+    /// models and `model` is `None`.
+    pub fn for_provider(provider: &str, model: Option<&str>) -> Result<Self, ValidationError> {
+        let provider = provider.to_lowercase();
+        let (planner, implementer) = match model {
+            Some(model) => (model, model),
+            None => default_models(&provider).ok_or_else(|| {
+                ValidationError::new(
+                    "agents.provider",
+                    format!("Provider '{provider}' has no default model"),
+                )
+                .with_suggestion("Name one with --model or RALPH_MODEL")
+            })?,
+        };
+        let config = Self {
+            prd_model: ModelConfig::new(&provider, planner),
+            architect_model: ModelConfig::new(&provider, planner),
+            ralph_model: ModelConfig::new(&provider, implementer),
+        };
+        config.validate()?;
+        Ok(config)
+    }
+
     /// Create from environment variables.
+    ///
+    /// The provider is `RALPH_PROVIDER`, else the first provider whose API key is set
+    /// (Anthropic, OpenAI, Gemini, DeepSeek, Groq, OpenRouter), else [`DEFAULT_PROVIDER`].
+    /// `RALPH_MODEL` runs every agent on one model. `RALPH_<AGENT>_PROVIDER`,
+    /// `RALPH_<AGENT>_MODEL` and `RALPH_<AGENT>_THINKING` then override one agent
+    /// (`PRD`, `ARCHITECT`, `LOOP`).
     pub fn from_env() -> Result<Self, ValidationError> {
-        let mut config = Self::default();
+        Self::from_lookup(|name| env::var(name).ok().filter(|value| !value.trim().is_empty()))
+    }
 
-        // PRD Agent config
-        if let Ok(provider) = env::var("RALPH_PRD_PROVIDER") {
-            config.prd_model.provider = provider;
-        }
-        if let Ok(model) = env::var("RALPH_PRD_MODEL") {
-            config.prd_model.model_name = model;
-        }
-        if let Ok(thinking) = env::var("RALPH_PRD_THINKING") {
-            config.prd_model.thinking_enabled = thinking.to_lowercase() == "true";
-        }
-
-        // Architect Agent config
-        if let Ok(provider) = env::var("RALPH_ARCHITECT_PROVIDER") {
-            config.architect_model.provider = provider;
-        }
-        if let Ok(model) = env::var("RALPH_ARCHITECT_MODEL") {
-            config.architect_model.model_name = model;
-        }
-        if let Ok(thinking) = env::var("RALPH_ARCHITECT_THINKING") {
-            config.architect_model.thinking_enabled = thinking.to_lowercase() == "true";
-        }
-
-        // Ralph Loop Agent config
-        if let Ok(provider) = env::var("RALPH_LOOP_PROVIDER") {
-            config.ralph_model.provider = provider;
-        }
-        if let Ok(model) = env::var("RALPH_LOOP_MODEL") {
-            config.ralph_model.model_name = model;
-        }
-        if let Ok(thinking) = env::var("RALPH_LOOP_THINKING") {
-            config.ralph_model.thinking_enabled = thinking.to_lowercase() == "true";
+    fn from_lookup(var: impl Fn(&str) -> Option<String>) -> Result<Self, ValidationError> {
+        // `RALPH_MODEL_PROVIDER` and `RALPH_MODEL_NAME` are the names earlier releases read.
+        let provider = var("RALPH_PROVIDER")
+            .or_else(|| var("RALPH_MODEL_PROVIDER"))
+            .or_else(|| detect_provider(|key| var(key).is_some()).map(str::to_string))
+            .unwrap_or_else(|| DEFAULT_PROVIDER.to_string());
+        let model = var("RALPH_MODEL");
+        // A per-agent model can stand in for a provider default that does not exist.
+        let mut config = match Self::for_provider(&provider, model.as_deref()) {
+            Ok(config) => config,
+            Err(error) if error.field == "agents.provider" => Self {
+                prd_model: ModelConfig::new(&provider, ""),
+                architect_model: ModelConfig::new(&provider, ""),
+                ralph_model: ModelConfig::new(&provider, ""),
+            },
+            Err(error) => return Err(error),
+        };
+        if model.is_none()
+            && let Some(name) = var("RALPH_MODEL_NAME")
+        {
+            config.ralph_model.model_name = name;
         }
 
-        // Also support legacy single-model config
-        if let Ok(provider) = env::var("RALPH_MODEL_PROVIDER") {
-            config.prd_model.provider = provider.clone();
-            config.architect_model.provider = provider.clone();
-            config.ralph_model.provider = provider;
-        }
-        if let Ok(model) = env::var("RALPH_MODEL_NAME") {
-            config.ralph_model.model_name = model;
+        for (agent, planner, slot) in [
+            ("PRD", true, &mut config.prd_model),
+            ("ARCHITECT", true, &mut config.architect_model),
+            ("LOOP", false, &mut config.ralph_model),
+        ] {
+            let own_model = var(&format!("RALPH_{agent}_MODEL"));
+            if let Some(own_provider) = var(&format!("RALPH_{agent}_PROVIDER"))
+                && !own_provider.eq_ignore_ascii_case(&slot.provider)
+            {
+                slot.provider = own_provider.to_lowercase();
+                // The first provider's model does not exist on another provider.
+                if own_model.is_none() && model.is_none() {
+                    slot.model_name = default_models(&slot.provider)
+                        .map(|(plan, implement)| if planner { plan } else { implement })
+                        .unwrap_or_default()
+                        .to_string();
+                }
+            }
+            if let Some(own_model) = own_model {
+                slot.model_name = own_model;
+            }
+            if let Some(thinking) = var(&format!("RALPH_{agent}_THINKING")) {
+                slot.thinking_enabled = thinking.eq_ignore_ascii_case("true");
+            }
         }
 
         config.validate()?;
@@ -928,7 +1003,7 @@ mod tests {
 
     #[test]
     fn test_model_config_validation() {
-        let valid = ModelConfig::new("anthropic", "claude-sonnet-4-20250514");
+        let valid = ModelConfig::new("anthropic", "claude-sonnet-5-5");
         assert!(valid.validate().is_ok());
 
         let invalid_provider = ModelConfig::new("invalid", "model");
@@ -981,7 +1056,7 @@ mod tests {
     #[test]
     fn test_model_name_validation() {
         // Valid model names
-        let config = ModelConfig::new("anthropic", "claude-sonnet-4-20250514");
+        let config = ModelConfig::new("anthropic", "claude-sonnet-5-5");
         assert!(config.validate().is_ok());
 
         // Model name too long
@@ -1002,9 +1077,9 @@ mod tests {
         let config = AgentModelConfig::default();
 
         // All agents should use Gemini by default
-        assert_eq!(config.prd_model.provider, "gemini");
-        assert_eq!(config.architect_model.provider, "gemini");
-        assert_eq!(config.ralph_model.provider, "gemini");
+        assert_eq!(config.prd_model.provider, DEFAULT_PROVIDER);
+        assert_eq!(config.architect_model.provider, DEFAULT_PROVIDER);
+        assert_eq!(config.ralph_model.provider, DEFAULT_PROVIDER);
     }
 
     #[test]
@@ -1188,5 +1263,111 @@ mod tests {
             .build()
             .unwrap();
         assert_eq!(config.debug_level, DebugLevel::Verbose);
+    }
+
+    fn lookup(vars: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
+        let vars: std::collections::HashMap<String, String> =
+            vars.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        move |name| vars.get(name).cloned()
+    }
+
+    fn models(config: &AgentModelConfig) -> [(&str, &str); 3] {
+        [&config.prd_model, &config.architect_model, &config.ralph_model]
+            .map(|m| (m.provider.as_str(), m.model_name.as_str()))
+    }
+
+    #[test]
+    fn provider_falls_back_to_the_default_without_keys() {
+        let config = AgentModelConfig::from_lookup(lookup(&[])).unwrap();
+        assert_eq!(config, AgentModelConfig::default());
+    }
+
+    #[test]
+    fn provider_is_detected_from_the_key_that_is_set() {
+        let config =
+            AgentModelConfig::from_lookup(lookup(&[("GOOGLE_API_KEY", "k")])).unwrap();
+        assert_eq!(
+            models(&config),
+            [
+                ("gemini", "gemini-4-carbon"),
+                ("gemini", "gemini-4-carbon"),
+                ("gemini", "gemini-4-hydrogen")
+            ]
+        );
+    }
+
+    #[test]
+    fn chosen_provider_wins_over_detected_keys() {
+        let config = AgentModelConfig::from_lookup(lookup(&[
+            ("ANTHROPIC_API_KEY", "k"),
+            ("RALPH_PROVIDER", "OpenAI"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            models(&config),
+            [("openai", "gpt-6.1-sol"), ("openai", "gpt-6.1-sol"), ("openai", "gpt-5.6-terra")]
+        );
+    }
+
+    #[test]
+    fn one_model_runs_every_agent() {
+        let config = AgentModelConfig::from_lookup(lookup(&[
+            ("RALPH_PROVIDER", "gemini"),
+            ("RALPH_MODEL", "gemini-3.8-flash"),
+        ]))
+        .unwrap();
+        assert_eq!(models(&config), [("gemini", "gemini-3.8-flash"); 3]);
+    }
+
+    #[test]
+    fn an_agent_on_another_provider_takes_that_providers_model() {
+        let config = AgentModelConfig::from_lookup(lookup(&[
+            ("RALPH_PROVIDER", "anthropic"),
+            ("RALPH_LOOP_PROVIDER", "gemini"),
+            ("RALPH_PRD_MODEL", "claude-opus-5-5"),
+            ("RALPH_PRD_THINKING", "true"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            models(&config),
+            [
+                ("anthropic", "claude-opus-5-5"),
+                ("anthropic", "claude-sonnet-5-5"),
+                ("gemini", "gemini-4-hydrogen")
+            ]
+        );
+        assert!(config.prd_model.thinking_enabled);
+    }
+
+    #[test]
+    fn a_provider_without_default_models_needs_a_model() {
+        let error =
+            AgentModelConfig::from_lookup(lookup(&[("RALPH_PROVIDER", "bedrock")])).unwrap_err();
+        assert!(error.field.ends_with("model_name"), "{error}");
+        let config = AgentModelConfig::from_lookup(lookup(&[
+            ("RALPH_PROVIDER", "bedrock"),
+            ("RALPH_MODEL", "anthropic.claude-sonnet-5-5"),
+        ]))
+        .unwrap();
+        assert_eq!(models(&config), [("bedrock", "anthropic.claude-sonnet-5-5"); 3]);
+    }
+
+    #[test]
+    fn an_unknown_provider_is_refused() {
+        assert!(AgentModelConfig::from_lookup(lookup(&[("RALPH_PROVIDER", "nope")])).is_err());
+        assert!(AgentModelConfig::for_provider("nope", Some("m")).is_err());
+    }
+
+    #[test]
+    fn legacy_names_still_select_provider_and_loop_model() {
+        let config = AgentModelConfig::from_lookup(lookup(&[
+            ("RALPH_MODEL_PROVIDER", "openai"),
+            ("RALPH_MODEL_NAME", "gpt-5.6-sol"),
+        ]))
+        .unwrap();
+        assert_eq!(
+            models(&config),
+            [("openai", "gpt-6.1-sol"), ("openai", "gpt-6.1-sol"), ("openai", "gpt-5.6-sol")]
+        );
     }
 }
