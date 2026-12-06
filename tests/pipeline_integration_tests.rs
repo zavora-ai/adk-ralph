@@ -254,6 +254,7 @@ mod prd_phase_tests {
     use super::*;
 
     #[tokio::test]
+    #[ignore] // Calls the configured model provider - run manually with: cargo test --test pipeline_integration_tests -- --ignored
     async fn test_requirements_phase_creates_prd() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let mut orchestrator = create_test_orchestrator(&temp_dir);
@@ -647,6 +648,7 @@ mod state_management_tests {
     }
 
     #[tokio::test]
+    #[ignore] // Calls the configured model provider - run manually with: cargo test --test pipeline_integration_tests -- --ignored
     async fn test_orchestrator_state_transitions_requirements_only() {
         let temp_dir = TempDir::new().expect("Failed to create temp dir");
         let mut orchestrator = create_test_orchestrator(&temp_dir);

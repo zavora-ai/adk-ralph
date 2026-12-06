@@ -2,6 +2,24 @@
 
 All notable changes to this project will be documented in this file.
 
+## [3.0.0] - 2026-12-06
+
+### Upgraded to ADK-Rust 3.0
+
+### Changed
+
+- **Dependency** — `adk-rust` 3.0.0 from crates.io replaces the local 2.0.0 path dependency. The `fireworks`, `together`, `mistral`, `perplexity`, `cerebras` and `sambanova` crate features no longer exist; those providers still work through the OpenAI-compatible presets.
+- **Runners** — every agent builds its runner with `Runner::builder()`.
+- **Intra-compaction** — the loop agent's threshold follows the configured model's context window instead of a fixed 50,000 tokens.
+- **Anthropic thinking** — `RALPH_*_THINKING=true` selects adaptive thinking; current Claude models reject a thinking token budget.
+- **Temperature** — not sent to Anthropic or OpenAI, whose current models reject sampling parameters (`ModelConfig::sends_temperature`).
+- **Default models** — Architect `gemini-3.1-pro-preview`, loop `gemini-3.7-flash`; the retired `gemini-3-pro-preview` and `gemini-2.5-flash` defaults are gone.
+
+### Fixed
+
+- **Streamed answers** — the PRD and Architect agents read the complete event instead of appending it to the streamed chunks, which made the JSON unparseable on streaming providers. The chat REPL no longer prints a streamed answer twice.
+- **Tests** — the two pipeline tests that call a model provider are `#[ignore]`d like the others.
+
 ## [0.6.0] - 2026-05-11
 
 ### ⚡ Upgraded to ADK-Rust 0.8.0

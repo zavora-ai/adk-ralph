@@ -10,11 +10,11 @@
 //! - 2.2: THE Orchestrator_Agent SHALL NOT use hardcoded intent classification or fixed rules
 //! - 2.3: THE Orchestrator_Agent SHALL have access to all required tools
 
-use crate::models::{ModelConfig, RalphConfig};
 use crate::model_factory::create_model_from_config;
+use crate::models::{ModelConfig, RalphConfig};
 use crate::tools::{
-    AddFeatureTool, FileTool, GetTimeTool, GitTool, ProgressTool, RunPipelineTool,
-    RunProjectTool, TaskTool, WebSearchTool,
+    AddFeatureTool, FileTool, GetTimeTool, GitTool, ProgressTool, RunPipelineTool, RunProjectTool,
+    TaskTool, WebSearchTool,
 };
 use crate::{RalphError, Result};
 use adk_rust::agent::LlmAgentBuilder;
@@ -184,7 +184,7 @@ impl Default for OrchestratorAgentBuilder {
     fn default() -> Self {
         Self {
             model: None,
-            model_config: ModelConfig::new("gemini", "gemini-2.5-flash-preview-05-20"),
+            model_config: ModelConfig::new("gemini", "gemini-3.7-flash"),
             project_path: PathBuf::from("."),
             config: None,
             max_iterations: 50,
@@ -240,18 +240,26 @@ impl OrchestratorAgentBuilder {
         // Create all tools
         let tools = create_tools(&project_path, self.config.clone())?;
 
-        // Build the LlmAgent with all tools and 0.5.0 resilience features
+        // Build the LlmAgent with all tools, resilience, and callbacks
         let mut builder = LlmAgentBuilder::new("orchestrator-agent")
             .description("Intelligent orchestrator that routes user requests to appropriate tools")
             .model(model)
             .instruction(ORCHESTRATOR_INSTRUCTION)
             .max_iterations(self.max_iterations)
-            // 0.5.0: per-tool execution timeout (5 min for pipeline/build tools)
+            // Resilience: per-tool execution timeout (5 min for pipeline/build tools)
             .tool_timeout(Duration::from_secs(300))
-            // 0.5.0: auto-retry transient tool failures
+            // Resilience: auto-retry transient tool failures
             .default_retry_budget(adk_rust::RetryBudget::new(2, Duration::from_millis(500)))
-            // 0.5.0: disable a tool after 5 consecutive failures
-            .circuit_breaker_threshold(5);
+            // Resilience: disable a tool after 5 consecutive failures
+            .circuit_breaker_threshold(5)
+            // Callback: track token usage from every LLM response
+            .after_model_callback(crate::callbacks::token_tracking_callback())
+            // Callback: audit tool executions
+            .after_tool_callback_full(crate::callbacks::tool_auditing_callback())
+            // Guardrail: block file operations that escape project root
+            .before_tool_callback(crate::callbacks::path_guardrail_callback(
+                project_path.clone(),
+            ));
 
         // Add all tools to the agent
         for tool in &tools {
@@ -272,10 +280,7 @@ impl OrchestratorAgentBuilder {
 }
 
 /// Create all tools for the orchestrator.
-fn create_tools(
-    project_path: &PathBuf,
-    config: Option<RalphConfig>,
-) -> Result<Vec<Arc<dyn Tool>>> {
+fn create_tools(project_path: &PathBuf, config: Option<RalphConfig>) -> Result<Vec<Arc<dyn Tool>>> {
     let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
 
     // Pipeline tool - for creating new projects
@@ -388,7 +393,7 @@ mod tests {
 
         // Verify all required tools are created
         let tool_names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
-        
+
         for required in REQUIRED_TOOLS {
             assert!(
                 tool_names.contains(required),

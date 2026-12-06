@@ -1,6 +1,6 @@
 # adk-ralph
 
-Ralph is a multi-agent autonomous development system that transforms a user's idea into a fully implemented project. It uses three specialized agents working in sequence:
+Ralph is a multi-agent autonomous development system built on ADK-Rust 3.0. It turns a developer's idea into requirements, an architecture, an executable task plan, and a working project through three specialized agents:
 
 1. **PRD Agent** — Creates structured requirements from user prompts
 2. **Architect Agent** — Creates system design and task breakdown from PRD
@@ -35,7 +35,7 @@ flowchart TB
     end
 
     subgraph "Phase 2: Architecture"
-        AA[Architect Agent<br/>gemini-3-pro-preview]
+        AA[Architect Agent<br/>gemini-3.1-pro-preview]
         DES[design.md]
         TSK[tasks.json]
         PRD --> AA
@@ -44,7 +44,7 @@ flowchart TB
     end
 
     subgraph "Phase 3: Implementation"
-        RL[Ralph Loop Agent<br/>gemini-2.5-flash]
+        RL[Ralph Loop Agent<br/>gemini-3.7-flash]
         PROG[progress.json]
         CODE[Source Files]
         TEST[Test Files]
@@ -79,10 +79,10 @@ flowchart TB
 | Agent | Default Provider | Default Model | Thinking | Purpose |
 |-------|-----------------|---------------|----------|---------|
 | PRD Agent | Gemini | `gemini-3.1-pro-preview` | Configurable | Deep requirements analysis |
-| Architect Agent | Gemini | `gemini-3-pro-preview` | Configurable | Complex design decisions |
-| Ralph Loop Agent | Gemini | `gemini-2.5-flash` | Disabled | Fast implementation iterations |
+| Architect Agent | Gemini | `gemini-3.1-pro-preview` | Configurable | Complex design decisions |
+| Ralph Loop Agent | Gemini | `gemini-3.7-flash` | Disabled | Fast implementation iterations |
 
-> **Note:** With `adk-rust` v0.5.0, all agents benefit from tool timeout, retry budgets, and circuit breakers. The loop agent also uses `LlmEventSummarizer` for automatic context compaction during long-running sessions.
+> **ADK-Rust 3.0:** Every phase uses the shared typed agent contract, streamed events, tool policies, retry and cancellation controls, and context compaction for long-running loops.
 
 All agents are fully configurable — see [Configuration](#configuration) for per-agent provider and model overrides.
 
@@ -157,6 +157,7 @@ cargo run -- chat
 ```bash
 ralph <prompt>                    # Run full pipeline with a prompt
 ralph run <prompt>                # Same as above (explicit)
+ralph demo <prompt>               # Bounded three-iteration demonstration
 ralph resume --phase design       # Resume from a specific phase
 ralph chat                        # Start interactive REPL
 ralph chat --resume               # Resume previous chat session
@@ -164,6 +165,8 @@ ralph chat --auto-approve         # Skip change confirmations
 ralph status                      # Show pipeline status and artifacts
 ralph config                      # Validate current configuration
 ```
+
+`ralph demo` is intended for workshops, documentation, and hosted demonstrations. It asks the three real agents to build one deliberately small project, limits implementation to three iterations, reduces task retries to one, and keeps every artifact in the selected project directory.
 
 ### Global Options
 
@@ -207,10 +210,10 @@ Each agent can use a different model and provider:
 | `RALPH_PRD_MODEL` | `gemini-3.1-pro-preview` | Model for PRD Agent |
 | `RALPH_PRD_THINKING` | `false` | Enable thinking mode |
 | `RALPH_ARCHITECT_PROVIDER` | `gemini` | Provider for Architect Agent |
-| `RALPH_ARCHITECT_MODEL` | `gemini-3-pro-preview` | Model for Architect Agent |
+| `RALPH_ARCHITECT_MODEL` | `gemini-3.1-pro-preview` | Model for Architect Agent |
 | `RALPH_ARCHITECT_THINKING` | `false` | Enable thinking mode |
 | `RALPH_LOOP_PROVIDER` | `gemini` | Provider for Ralph Loop Agent |
-| `RALPH_LOOP_MODEL` | `gemini-2.5-flash` | Model for Ralph Loop Agent |
+| `RALPH_LOOP_MODEL` | `gemini-3.7-flash` | Model for Ralph Loop Agent |
 | `RALPH_LOOP_THINKING` | `false` | Enable thinking mode |
 
 **Supported Providers**: `gemini`, `openai`, `anthropic`, `deepseek`, `groq`, `ollama`, `fireworks`, `together`, `mistral`, `perplexity`, `cerebras`, `sambanova`, `bedrock`, `azure-ai`
@@ -219,8 +222,8 @@ Each agent can use a different model and provider:
 
 | Provider | Models |
 |----------|--------|
-| Gemini | `gemini-3.1-pro-preview`, `gemini-3-pro-preview`, `gemini-3-flash-preview`, `gemini-2.5-pro`, `gemini-2.5-flash`, `gemini-2.5-flash-lite` |
-| Anthropic | `claude-opus-4-6`, `claude-sonnet-4-6`, `claude-haiku-4-5-20251001`, `claude-sonnet-4-5-20250929` |
+| Gemini | `gemini-3.1-pro-preview`, `gemini-3.7-flash`, `gemini-3.5-flash-lite` |
+| Anthropic | `claude-opus-5-5`, `claude-sonnet-5-5`, `claude-haiku-5-5` |
 | OpenAI | `gpt-5.2`, `gpt-5.1`, `gpt-5`, `gpt-5-mini`, `gpt-5-nano`, `gpt-4.1`, `o3`, `o4-mini` |
 | DeepSeek | `deepseek-r1-0528`, `deepseek-r1`, `deepseek-v3.1`, `deepseek-chat` |
 | Groq | `llama-4-scout`, `llama-3.1-70b-versatile`, `llama-3.1-8b-instant` |
@@ -269,13 +272,13 @@ cargo run -- "Create a REST API in Rust"
 ```bash
 export ANTHROPIC_API_KEY=sk-ant-...
 export RALPH_PRD_PROVIDER=anthropic
-export RALPH_PRD_MODEL=claude-sonnet-4-5-20250929
+export RALPH_PRD_MODEL=claude-sonnet-5-5
 export RALPH_PRD_THINKING=true
 export RALPH_ARCHITECT_PROVIDER=anthropic
-export RALPH_ARCHITECT_MODEL=claude-sonnet-4-5-20250929
+export RALPH_ARCHITECT_MODEL=claude-sonnet-5-5
 export RALPH_ARCHITECT_THINKING=true
 export RALPH_LOOP_PROVIDER=anthropic
-export RALPH_LOOP_MODEL=claude-haiku-4-5-20251001
+export RALPH_LOOP_MODEL=claude-haiku-5-5
 ```
 
 #### OpenAI
@@ -335,10 +338,10 @@ let config = RalphConfig::builder()
         prd_model: ModelConfig::new("gemini", "gemini-3.1-pro-preview")
             .with_thinking()
             .with_max_tokens(8192),
-        architect_model: ModelConfig::new("gemini", "gemini-3-pro-preview")
+        architect_model: ModelConfig::new("gemini", "gemini-3.1-pro-preview")
             .with_thinking()
             .with_max_tokens(8192),
-        ralph_model: ModelConfig::new("gemini", "gemini-2.5-flash")
+        ralph_model: ModelConfig::new("gemini", "gemini-3.7-flash")
             .with_max_tokens(4096),
     })
     .max_iterations(100)

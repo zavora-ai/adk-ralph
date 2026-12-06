@@ -175,7 +175,7 @@ impl Default for ModelConfig {
     fn default() -> Self {
         Self {
             provider: "gemini".to_string(),
-            model_name: "gemini-2.5-flash".to_string(),
+            model_name: "gemini-3.7-flash".to_string(),
             thinking_enabled: false,
             max_tokens: default_max_tokens(),
             temperature: default_temperature(),
@@ -191,6 +191,14 @@ impl ModelConfig {
             model_name: model_name.into(),
             ..Default::default()
         }
+    }
+
+    /// Whether the configured temperature is sent to the provider.
+    ///
+    /// OpenAI's reasoning models and Claude 4.7 and later reject sampling parameters,
+    /// so neither provider receives one.
+    pub fn sends_temperature(&self) -> bool {
+        !matches!(self.provider.to_lowercase().as_str(), "openai" | "anthropic")
     }
 
     /// Enable thinking mode.
@@ -311,11 +319,11 @@ impl Default for AgentModelConfig {
             // PRD Agent: Use Gemini 3.1 Pro for requirements generation
             prd_model: ModelConfig::new("gemini", "gemini-3.1-pro-preview"),
             // Architect Agent: Use Gemini 3 Pro for design decisions
-            architect_model: ModelConfig::new("gemini", "gemini-3-pro-preview"),
+            architect_model: ModelConfig::new("gemini", "gemini-3.1-pro-preview"),
             // Ralph Loop Agent: Use Gemini 2.5 Flash for implementation
             // Note: Gemini 3 models require thought_signature support for tool calls,
             // which adk-rust v0.3.2 does not yet handle. Use 2.5 Flash until upstream support lands.
-            ralph_model: ModelConfig::new("gemini", "gemini-2.5-flash"),
+            ralph_model: ModelConfig::new("gemini", "gemini-3.7-flash"),
         }
     }
 }

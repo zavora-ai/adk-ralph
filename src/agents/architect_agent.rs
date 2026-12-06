@@ -10,8 +10,8 @@
 //! - `output_key` to store outputs in session state
 //! - Session state access to read PRD from previous agent
 
-use crate::models::ModelConfig;
 use crate::model_factory::create_model_from_config;
+use crate::models::ModelConfig;
 use crate::{RalphError, Result};
 use adk_rust::agent::LlmAgentBuilder;
 use adk_rust::{Agent, Llm};
@@ -150,7 +150,6 @@ Generate a JSON response with two sections: `design` and `tasks`.
 - Thorough design decisions covering scalability, security, error handling
 "#;
 
-
 /// Architect Agent that creates system design and task breakdown using LlmAgent.
 ///
 /// Uses the ADK agent framework with:
@@ -220,7 +219,7 @@ impl Default for ArchitectAgentBuilder {
     fn default() -> Self {
         Self {
             model: None,
-            model_config: ModelConfig::new("gemini", "gemini-3-pro-preview"),
+            model_config: ModelConfig::new("gemini", "gemini-3.1-pro-preview"),
             prd_path: PathBuf::from("prd.md"),
             design_path: PathBuf::from("design.md"),
             tasks_path: PathBuf::from("tasks.json"),
@@ -411,20 +410,23 @@ impl ArchitectAgentBuilder {
         });
 
         // Build the LlmAgent with output_schema for structured response (no tools)
-        // 0.5.0: use temperature() and max_output_tokens() builder methods
-        let agent = LlmAgentBuilder::new("architect-agent")
+        // Configure the model generation budget explicitly.
+        let mut agent_builder = LlmAgentBuilder::new("architect-agent")
             .description("Creates system design and task breakdown from PRD")
             .model(model)
             .instruction(ARCHITECT_INSTRUCTION)
-            .temperature(self.model_config.temperature)
             .max_output_tokens(self.model_config.max_tokens as i32)
             .output_schema(architect_schema)
-            .output_key("architect_output") // Store output in session state
-            .build()
-            .map_err(|e| RalphError::Agent {
-                agent: "architect".to_string(),
-                message: e.to_string(),
-            })?;
+            .output_key("architect_output"); // Store output in session state
+
+        if self.model_config.sends_temperature() {
+            agent_builder = agent_builder.temperature(self.model_config.temperature);
+        }
+
+        let agent = agent_builder.build().map_err(|e| RalphError::Agent {
+            agent: "architect".to_string(),
+            message: e.to_string(),
+        })?;
 
         Ok(ArchitectAgent {
             agent: Arc::new(agent),
@@ -432,7 +434,6 @@ impl ArchitectAgentBuilder {
         })
     }
 }
-
 
 // Model creation delegated to crate::model_factory::create_model_from_config
 
@@ -459,7 +460,6 @@ mod tests {
     }
 }
 
-
 impl ArchitectAgent {
     /// Generate design and tasks by running the agent.
     ///
@@ -469,10 +469,12 @@ impl ArchitectAgent {
     /// 3. Runs the agent with PRD content (returns structured JSON)
     /// 4. Parses the JSON and writes design.md + tasks.json
     /// 5. Returns the parsed documents
-    pub async fn generate(&self) -> Result<(crate::models::DesignDocument, crate::models::TaskList)> {
-        use adk_rust::{Content, Part};
-        use adk_rust::runner::{Runner, RunnerConfig};
+    pub async fn generate(
+        &self,
+    ) -> Result<(crate::models::DesignDocument, crate::models::TaskList)> {
+        use adk_rust::runner::Runner;
         use adk_rust::session::{CreateRequest, InMemorySessionService, SessionService};
+        use adk_rust::{Content, Part};
         use futures::StreamExt;
 
         // Read the PRD file first
@@ -499,38 +501,35 @@ impl ArchitectAgent {
             })?;
 
         // Create runner
-        let runner = Runner::new(RunnerConfig {
-            app_name: "ralph-architect".to_string(),
-            agent: self.agent.clone(),
-            session_service,
-            artifact_service: None,
-            memory_service: None,
-            plugin_manager: None,
-            compaction_config: None,
-            intra_compaction_config: None,
-            intra_compaction_summarizer: None,
-            run_config: None,
-            context_cache_config: None,
-            cache_capable: None,
-            request_context: None,
-            cancellation_token: None,
-        }).map_err(|e| RalphError::Agent {
+        let runner = Runner::builder()
+            .app_name("ralph-architect")
+            .agent(self.agent.clone())
+            .session_service(session_service)
+            .build()
+        .map_err(|e| RalphError::Agent {
             agent: "architect".to_string(),
             message: e.to_string(),
         })?;
 
-        // 0.5.0: Use Content builder
-        let user_content = Content::new("user")
-            .with_text(format!(
-                "Generate the system design and task breakdown for the following PRD:\n\n---\n{}\n---",
-                prd_content
-            ));
+        // Build the typed user content for the request.
+        let user_content = Content::new("user").with_text(format!(
+            "Generate the system design and task breakdown for the following PRD:\n\n---\n{}\n---",
+            prd_content
+        ));
 
         // Run the agent and collect the structured JSON response
         let mut stream = runner
             .run(
-                adk_rust::UserId::try_from("user").map_err(|e| RalphError::Agent { agent: "architect".to_string(), message: e.to_string() })?,
-                adk_rust::SessionId::try_from(session_id.as_str()).map_err(|e| RalphError::Agent { agent: "architect".to_string(), message: e.to_string() })?,
+                adk_rust::UserId::try_from("user").map_err(|e| RalphError::Agent {
+                    agent: "architect".to_string(),
+                    message: e.to_string(),
+                })?,
+                adk_rust::SessionId::try_from(session_id.as_str()).map_err(|e| {
+                    RalphError::Agent {
+                        agent: "architect".to_string(),
+                        message: e.to_string(),
+                    }
+                })?,
                 user_content,
             )
             .await
@@ -540,14 +539,14 @@ impl ArchitectAgent {
             })?;
 
         // Collect all text from the response
-        let mut response_text = String::new();
+        let mut response_text = super::ResponseText::default();
         while let Some(result) = stream.next().await {
             match result {
                 Ok(event) => {
                     if let Some(content) = &event.llm_response.content {
                         for part in &content.parts {
                             if let Part::Text { text } = part {
-                                response_text.push_str(text);
+                                response_text.push(text, event.llm_response.partial);
                             }
                         }
                     }
@@ -561,13 +560,17 @@ impl ArchitectAgent {
             }
         }
 
+        let response_text = response_text.finish();
+
         // Parse the JSON response
-        let architect_json: serde_json::Value = serde_json::from_str(&response_text)
-            .map_err(|e| RalphError::Design(format!(
-                "Failed to parse architect JSON: {} - Response: {}", 
-                e, 
-                &response_text[..response_text.len().min(500)]
-            )))?;
+        let architect_json: serde_json::Value =
+            serde_json::from_str(&response_text).map_err(|e| {
+                RalphError::Design(format!(
+                    "Failed to parse architect JSON: {} - Response: {}",
+                    e,
+                    &response_text[..response_text.len().min(500)]
+                ))
+            })?;
 
         // Convert JSON to DesignDocument and TaskList
         let design = json_to_design_document(&architect_json["design"])?;
@@ -596,15 +599,9 @@ fn json_to_design_document(json: &serde_json::Value) -> Result<crate::models::De
         .unwrap_or("Untitled Project")
         .to_string();
 
-    let overview = json["overview"]
-        .as_str()
-        .unwrap_or("")
-        .to_string();
+    let overview = json["overview"].as_str().unwrap_or("").to_string();
 
-    let language = json["language"]
-        .as_str()
-        .unwrap_or("rust")
-        .to_string();
+    let language = json["language"].as_str().unwrap_or("rust").to_string();
 
     let technology_stack = TechnologyStack {
         language: language.clone(),
@@ -618,14 +615,16 @@ fn json_to_design_document(json: &serde_json::Value) -> Result<crate::models::De
             .to_string(),
         dependencies: json["technology_stack"]["key_dependencies"]
             .as_array()
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default(),
         additional: std::collections::HashMap::new(),
     };
 
-    let component_diagram = json["architecture_diagram"]
-        .as_str()
-        .map(String::from);
+    let component_diagram = json["architecture_diagram"].as_str().map(String::from);
 
     let components: Vec<Component> = json["components"]
         .as_array()
@@ -637,11 +636,19 @@ fn json_to_design_document(json: &serde_json::Value) -> Result<crate::models::De
                     file_path: c["file"].as_str().map(String::from),
                     interface: c["key_functions"]
                         .as_array()
-                        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|v| v.as_str().map(String::from))
+                                .collect()
+                        })
                         .unwrap_or_default(),
                     dependencies: c["dependencies"]
                         .as_array()
-                        .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|v| v.as_str().map(String::from))
+                                .collect()
+                        })
                         .unwrap_or_default(),
                 })
                 .collect()
@@ -679,19 +686,30 @@ fn json_to_design_document(json: &serde_json::Value) -> Result<crate::models::De
 }
 
 /// Parse file_structure from JSON - handles both new object format and legacy string format.
-fn parse_file_structure(json: &serde_json::Value, project_name: &str) -> Option<crate::models::FileStructure> {
+fn parse_file_structure(
+    json: &serde_json::Value,
+    project_name: &str,
+) -> Option<crate::models::FileStructure> {
     use crate::models::FileStructure;
 
     // Handle new structured format: { "directories": [...], "files": [...] }
     if json.is_object() {
         let directories: Vec<String> = json["directories"]
             .as_array()
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default();
 
         let files: Vec<String> = json["files"]
             .as_array()
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default();
 
         if files.is_empty() && directories.is_empty() {
@@ -728,12 +746,17 @@ fn parse_file_structure(json: &serde_json::Value, project_name: &str) -> Option<
             return None;
         }
 
-        tracing::warn!("Legacy string file_structure format detected - consider updating to structured format");
+        tracing::warn!(
+            "Legacy string file_structure format detected - consider updating to structured format"
+        );
 
         // Simple parsing: treat each non-empty line as a file path
         let mut root = FileStructure::directory(project_name, "Project root");
         for line in text.lines() {
-            let trimmed = line.trim().trim_start_matches("- ").trim_start_matches("* ");
+            let trimmed = line
+                .trim()
+                .trim_start_matches("- ")
+                .trim_start_matches("* ");
             if !trimmed.is_empty() && !trimmed.starts_with('#') {
                 let clean_path = clean_path(trimmed, project_name);
                 if !clean_path.is_empty() {
@@ -846,23 +869,40 @@ fn json_to_task_list(json: &serde_json::Value, project: &str) -> Result<crate::m
                         status: TaskStatus::Pending,
                         dependencies: t["dependencies"]
                             .as_array()
-                            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|v| v.as_str().map(String::from))
+                                    .collect()
+                            })
                             .unwrap_or_default(),
                         user_story_id: t["user_story_id"].as_str().map(String::from),
                         estimated_complexity: complexity,
                         files_created: t["files_to_create"]
                             .as_array()
-                            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|v| v.as_str().map(String::from))
+                                    .collect()
+                            })
                             .unwrap_or_default(),
                         files_modified: t["files_to_modify"]
                             .as_array()
-                            .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|v| v.as_str().map(String::from))
+                                    .collect()
+                            })
                             .unwrap_or_default(),
                         commit_hash: None,
                         attempts: 0,
                         notes: t["acceptance_criteria"]
                             .as_array()
-                            .map(|a| a.iter().filter_map(|v| v.as_str()).collect::<Vec<_>>().join("\n"))
+                            .map(|a| {
+                                a.iter()
+                                    .filter_map(|v| v.as_str())
+                                    .collect::<Vec<_>>()
+                                    .join("\n")
+                            })
                             .unwrap_or_default(),
                     }
                 })

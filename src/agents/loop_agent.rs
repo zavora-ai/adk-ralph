@@ -27,14 +27,14 @@
 //! - 5.1: THE Ralph_Loop_Agent SHALL work on ONLY ONE task per iteration
 //! - 7.4: WHEN starting each iteration, THE Ralph_Loop_Agent SHALL read `progress.json`
 
-use crate::models::{DesignDocument, ModelConfig, RalphConfig};
 use crate::model_factory::create_model_from_config;
-use crate::output::{process_event_part, RalphOutput};
+use crate::models::{DesignDocument, ModelConfig, RalphConfig};
+use crate::output::{RalphOutput, process_event_part};
 use crate::tools::{FileTool, GitTool, ProgressTool, TaskTool, TestTool};
 use crate::{RalphError, Result};
 use adk_rust::agent::{LlmAgentBuilder, LlmEventSummarizer, LoopAgent};
-use adk_rust::{Agent, Llm, Tool};
 use adk_rust::tool::ExitLoopTool;
+use adk_rust::{Agent, Llm, Tool};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -314,13 +314,16 @@ impl RalphLoopAgentBuilder {
         // Build instruction with design context if available
         let instruction = self.custom_instruction.unwrap_or_else(|| {
             let mut inst = RALPH_LOOP_INSTRUCTION.to_string();
-            
+
             // Try to add design context
             let design_path = self.project_path.join(&self.config.design_path);
             if let Ok(design) = DesignDocument::load_markdown(&design_path) {
                 inst.push_str("\n\n## Project Context\n\n");
                 inst.push_str(&format!("Project: {}\n", design.project));
-                inst.push_str(&format!("Project root: {} (all file paths are relative to this directory)\n", self.project_path.display()));
+                inst.push_str(&format!(
+                    "Project root: {} (all file paths are relative to this directory)\n",
+                    self.project_path.display()
+                ));
                 if let Some(ref tech) = design.technology_stack {
                     inst.push_str(&format!("Language: {}\n", tech.language));
                 }
@@ -328,17 +331,17 @@ impl RalphLoopAgentBuilder {
                     inst.push_str(&format!("\nOverview: {}\n", design.overview));
                 }
             }
-            
+
             // Add completion promise
             inst.push_str(&format!(
                 "\n\n## Completion Promise\n\nWhen all tasks are done, output: \"{}\"\n",
                 self.config.completion_promise
             ));
-            
+
             inst
         });
 
-        // Build the inner LlmAgent with all tools and 0.5.0 resilience features
+        // Build the inner LlmAgent with all tools, resilience, and callbacks
         let mut llm_builder = LlmAgentBuilder::new("ralph-worker")
             .description("Implements tasks autonomously using available tools")
             .instruction(instruction)
@@ -349,12 +352,20 @@ impl RalphLoopAgentBuilder {
             .tool(file_tool)
             .tool(git_tool)
             .tool(exit_loop_tool)
-            // 0.5.0: per-tool execution timeout (5 min for long-running tests/builds)
+            // Resilience: per-tool execution timeout (5 min for long-running tests/builds)
             .tool_timeout(Duration::from_secs(300))
-            // 0.5.0: auto-retry transient tool failures (max 2 retries)
+            // Resilience: auto-retry transient tool failures (max 2 retries)
             .default_retry_budget(adk_rust::RetryBudget::new(2, Duration::from_millis(500)))
-            // 0.5.0: disable a tool after 5 consecutive failures
-            .circuit_breaker_threshold(5);
+            // Resilience: disable a tool after 5 consecutive failures
+            .circuit_breaker_threshold(5)
+            // Callback: track token usage from every LLM response
+            .after_model_callback(crate::callbacks::token_tracking_callback())
+            // Callback: audit tool executions (log success/failure)
+            .after_tool_callback_full(crate::callbacks::tool_auditing_callback())
+            // Guardrail: block file operations that escape project root
+            .before_tool_callback(crate::callbacks::path_guardrail_callback(
+                self.project_path.clone(),
+            ));
 
         // Add any additional tools
         for tool in self.additional_tools {
@@ -467,9 +478,9 @@ impl RalphLoopAgent {
     ///
     /// Output verbosity is controlled by the `debug_level` config setting.
     pub async fn run(&self) -> Result<CompletionStatus> {
-        use adk_rust::{Content, Part};
-        use adk_rust::runner::{Runner, RunnerConfig};
+        use adk_rust::runner::Runner;
         use adk_rust::session::{CreateRequest, InMemorySessionService, SessionService};
+        use adk_rust::{Content, Part};
         use futures::StreamExt;
 
         // Create output handler based on debug level
@@ -479,8 +490,14 @@ impl RalphLoopAgent {
         if output.level().is_normal() {
             output.phase("Ralph Loop Agent");
             if output.level().is_verbose() {
-                output.debug("config", &format!("project: {}", self.project_path.display()));
-                output.debug("config", &format!("max_iterations: {}", self.config.max_iterations));
+                output.debug(
+                    "config",
+                    &format!("project: {}", self.project_path.display()),
+                );
+                output.debug(
+                    "config",
+                    &format!("max_iterations: {}", self.config.max_iterations),
+                );
             }
         }
 
@@ -501,40 +518,47 @@ impl RalphLoopAgent {
                 message: format!("Failed to create session: {}", e),
             })?;
 
-        // 0.5.0: Context compaction — summarize older events to keep context bounded
+        // Context compaction — summarize older events to keep context bounded
         let compaction_config = self.summarizer_model.as_ref().map(|model| {
             use adk_rust::runner::EventsCompactionConfig;
             let summarizer = LlmEventSummarizer::new(model.clone());
             EventsCompactionConfig {
-                compaction_interval: 5,  // Compact every 5 invocations
-                overlap_size: 1,         // Keep 1 event overlap for continuity
+                compaction_interval: 5, // Compact every 5 invocations
+                overlap_size: 1,        // Keep 1 event overlap for continuity
                 summarizer: Arc::new(summarizer),
             }
         });
 
+        // Intra-compaction keeps a long loop invocation inside the model's context window;
+        // the threshold follows the window of whichever model is configured.
+        let intra_compaction_config =
+            adk_rust::IntraCompactionConfig { overlap_event_count: 8, ..Default::default() };
+
+        let intra_compaction_summarizer = self.summarizer_model.as_ref().map(|model| {
+            let summarizer = LlmEventSummarizer::new(model.clone());
+            Arc::new(summarizer) as Arc<dyn adk_rust::BaseEventsSummarizer>
+        });
+
         // Create runner with the loop agent
-        let runner = Runner::new(RunnerConfig {
-            app_name: "ralph".to_string(),
-            agent: self.agent.clone(),
-            session_service,
-            artifact_service: None,
-            memory_service: None,
-            plugin_manager: None,
-            compaction_config,
-            intra_compaction_config: None,
-            intra_compaction_summarizer: None,
-            run_config: None,
-            context_cache_config: None,
-            cache_capable: None,
-            request_context: None,
-            cancellation_token: None,
-        })
+        let mut runner = Runner::builder()
+            .app_name("ralph")
+            .agent(self.agent.clone())
+            .session_service(session_service)
+            .intra_compaction_config(intra_compaction_config);
+        if let Some(config) = compaction_config {
+            runner = runner.compaction_config(config);
+        }
+        if let Some(summarizer) = intra_compaction_summarizer {
+            runner = runner.intra_compaction_summarizer(summarizer);
+        }
+        let runner = runner
+            .build()
         .map_err(|e| RalphError::Agent {
             agent: "ralph-loop".to_string(),
             message: format!("Failed to create runner: {}", e),
         })?;
 
-        // 0.5.0: Use Content builder
+        // Build the typed user content for this iteration.
         let initial_content = Content::new("user")
             .with_text("Start implementing tasks. Read progress first, then get the next task and implement it.");
 
@@ -543,8 +567,16 @@ impl RalphLoopAgent {
         // Run the agent
         let mut event_stream = runner
             .run(
-                adk_rust::UserId::try_from("ralph-agent").map_err(|e| RalphError::Agent { agent: "ralph-loop".to_string(), message: e.to_string() })?,
-                adk_rust::SessionId::try_from(session_id.as_str()).map_err(|e| RalphError::Agent { agent: "ralph-loop".to_string(), message: e.to_string() })?,
+                adk_rust::UserId::try_from("ralph-agent").map_err(|e| RalphError::Agent {
+                    agent: "ralph-loop".to_string(),
+                    message: e.to_string(),
+                })?,
+                adk_rust::SessionId::try_from(session_id.as_str()).map_err(|e| {
+                    RalphError::Agent {
+                        agent: "ralph-loop".to_string(),
+                        message: e.to_string(),
+                    }
+                })?,
                 initial_content,
             )
             .await
@@ -557,13 +589,19 @@ impl RalphLoopAgent {
         let mut iteration_count = 0u32;
         let mut tool_call_count = 0u32;
         let mut _current_task: Option<String> = None;
-        
+
         // Load task stats for progress bar
         let tasks_path = self.project_path.join(&self.config.tasks_path);
         let initial_tasks = crate::models::TaskList::load(&tasks_path).ok();
-        let total_tasks = initial_tasks.as_ref().map(|t| t.get_stats().total).unwrap_or(0);
-        let mut completed_tasks = initial_tasks.as_ref().map(|t| t.get_stats().completed).unwrap_or(0);
-        
+        let total_tasks = initial_tasks
+            .as_ref()
+            .map(|t| t.get_stats().total)
+            .unwrap_or(0);
+        let mut completed_tasks = initial_tasks
+            .as_ref()
+            .map(|t| t.get_stats().completed)
+            .unwrap_or(0);
+
         // Show initial progress bar
         if total_tasks > 0 {
             output.progress_bar(completed_tasks, total_tasks);
@@ -579,32 +617,48 @@ impl RalphLoopAgent {
                             // Track tool calls and detect task changes
                             if let Part::FunctionCall { name, args, .. } = part {
                                 tool_call_count += 1;
-                                
+
                                 // Detect task operations to show progress
                                 if name == "tasks" {
-                                    if let Some(op) = args.get("operation").and_then(|v| v.as_str()) {
+                                    if let Some(op) = args.get("operation").and_then(|v| v.as_str())
+                                    {
                                         match op {
                                             "get_next" => {
                                                 output.status("Getting next task...");
                                             }
                                             "update_status" => {
-                                                if let Some(task_id) = args.get("task_id").and_then(|v| v.as_str()) {
-                                                    if let Some(status) = args.get("status").and_then(|v| v.as_str()) {
+                                                if let Some(task_id) =
+                                                    args.get("task_id").and_then(|v| v.as_str())
+                                                {
+                                                    if let Some(status) =
+                                                        args.get("status").and_then(|v| v.as_str())
+                                                    {
                                                         if status == "in_progress" {
-                                                            _current_task = Some(task_id.to_string());
+                                                            _current_task =
+                                                                Some(task_id.to_string());
                                                             output.clear_line();
-                                                            output.task_start(task_id, "Starting implementation");
-                                                            output.progress_bar_with_task(completed_tasks, total_tasks, task_id);
+                                                            output.task_start(
+                                                                task_id,
+                                                                "Starting implementation",
+                                                            );
+                                                            output.progress_bar_with_task(
+                                                                completed_tasks,
+                                                                total_tasks,
+                                                                task_id,
+                                                            );
                                                         }
                                                     }
                                                 }
                                             }
                                             "complete" => {
-                                                if let Some(task_id) = args.get("task_id").and_then(|v| v.as_str()) {
+                                                if let Some(task_id) =
+                                                    args.get("task_id").and_then(|v| v.as_str())
+                                                {
                                                     completed_tasks += 1;
                                                     output.clear_line();
                                                     output.task_complete(task_id, true);
-                                                    output.progress_bar(completed_tasks, total_tasks);
+                                                    output
+                                                        .progress_bar(completed_tasks, total_tasks);
                                                     _current_task = None;
                                                 }
                                             }
@@ -612,39 +666,48 @@ impl RalphLoopAgent {
                                         }
                                     }
                                 }
-                                
+
                                 // Show file operations at normal level
                                 if name == "file" {
-                                    if let Some(op) = args.get("operation").and_then(|v| v.as_str()) {
-                                        if let Some(path) = args.get("path").and_then(|v| v.as_str()) {
+                                    if let Some(op) = args.get("operation").and_then(|v| v.as_str())
+                                    {
+                                        if let Some(path) =
+                                            args.get("path").and_then(|v| v.as_str())
+                                        {
                                             match op {
-                                                "write" => output.status(&format!("Writing {}", path)),
-                                                "read" => output.status(&format!("Reading {}", path)),
+                                                "write" => {
+                                                    output.status(&format!("Writing {}", path))
+                                                }
+                                                "read" => {
+                                                    output.status(&format!("Reading {}", path))
+                                                }
                                                 _ => {}
                                             }
                                         }
                                     }
                                 }
-                                
+
                                 // Show test runs
                                 if name == "test" {
-                                    if let Some(op) = args.get("operation").and_then(|v| v.as_str()) {
+                                    if let Some(op) = args.get("operation").and_then(|v| v.as_str())
+                                    {
                                         if op == "run" {
                                             output.status("Running tests...");
                                         }
                                     }
                                 }
-                                
+
                                 // Show git operations
                                 if name == "git" {
-                                    if let Some(op) = args.get("operation").and_then(|v| v.as_str()) {
+                                    if let Some(op) = args.get("operation").and_then(|v| v.as_str())
+                                    {
                                         if op == "commit" {
                                             output.status("Committing changes...");
                                         }
                                     }
                                 }
                             }
-                            
+
                             // Output based on debug level (verbose shows all tool details)
                             process_event_part(&output, part);
                         }

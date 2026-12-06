@@ -1,8 +1,8 @@
 [package]
 name = "adk-ralph"
-version = "0.6.0"
+version = "3.0.0"
 edition = "2024"
-rust-version = "1.85.0"
+rust-version = "1.95"
 license = "Apache-2.0"
 authors = ["James Karanja Maina <james.karanja@zavora.ai>"]
 description = "Ralph - Multi-Agent Autonomous Development System powered by ADK-Rust"
@@ -18,13 +18,11 @@ name = "ralph"
 path = "src/main.rs"
 
 [dependencies]
-# ADK-Rust 0.8.0 umbrella crate — "standard" tier gives us agents, models, tools,
-# sessions, runner, telemetry, auth, guardrail, plugin, eval, graph, server, skills,
-# artifacts, memory, openai, anthropic. We add extra provider features on top.
-adk-rust = { version = "0.8.0", features = [
+# ADK-Rust 3.0 umbrella crate from crates.io: the "standard" tier plus the extra providers.
+# Fireworks, Together, Mistral, Perplexity, Cerebras and SambaNova use the OpenAI-compatible client.
+adk-rust = { version = "3.0.0", features = [
     "standard",
     "deepseek", "groq", "ollama",
-    "fireworks", "together", "mistral", "perplexity", "cerebras", "sambanova",
     "bedrock", "azure-ai", "openrouter",
     "mcp", "telemetry-otlp",
 ] }
